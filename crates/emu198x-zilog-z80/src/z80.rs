@@ -420,6 +420,26 @@ impl Z80 {
         self.execution_observer = None;
     }
 
+    /// The first byte of the instruction in progress, or the next fetch
+    /// address at a boundary, while execution observation is enabled.
+    ///
+    /// Returns `None` during HALT, interrupt entry, or an instruction whose
+    /// first fetch was missed when observation started.
+    #[must_use]
+    pub fn observed_instruction_pc(&self) -> Option<u16> {
+        let observer = self.execution_observer.as_ref()?;
+        if self.halt {
+            return None;
+        }
+        if self.at_execution_boundary() {
+            return Some(self.regs.pc);
+        }
+        match observer.current {
+            Some(ExecutionKind::Instruction(pc)) => Some(pc),
+            _ => None,
+        }
+    }
+
     /// Identity at the most recent retirement, while observing. Read only
     /// when `instructions_retired()` changes; `None` denotes a partial start.
     #[must_use]
