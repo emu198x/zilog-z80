@@ -79,6 +79,33 @@ impl Pair {
 }
 
 #[test]
+fn instruction_pc_follows_first_fetch_and_real_fall_through() {
+    // DD prefix followed by a self-loop. The raw register advances past
+    // the loaded code while the branch is still executing.
+    let mut pair = Pair::new(&[0xdd, 0x18, 0xfd]);
+    let mut saw_raw_pc_past_loop = false;
+    for _ in 0..80 {
+        pair.tick();
+        assert_eq!(pair.observed.observed_instruction_pc(), Some(0));
+        assert_eq!(pair.plain.observed_instruction_pc(), None);
+        saw_raw_pc_past_loop |= pair.observed.regs.pc == 3;
+    }
+    assert!(saw_raw_pc_past_loop);
+
+    let mut pair = Pair::new(&[0x3e, 0x2a, 0x76]); // LD A,42 / HALT
+    let initial_retired = pair.observed.instructions_retired();
+    for _ in 0..14 {
+        assert_eq!(pair.observed.observed_instruction_pc(), Some(0));
+        pair.tick();
+    }
+    assert_ne!(pair.observed.instructions_retired(), initial_retired);
+    assert_eq!(pair.observed.observed_instruction_pc(), Some(2));
+    pair.retire();
+    assert!(pair.observed.halt);
+    assert_eq!(pair.observed.observed_instruction_pc(), None);
+}
+
+#[test]
 fn calls_and_returns_preserve_first_prefix_and_wrapping_stack() {
     for prefix in [&[][..], &[0xdd][..], &[0xdd, 0xfd][..]] {
         let mut program = prefix.to_vec();
