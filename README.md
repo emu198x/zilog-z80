@@ -149,16 +149,18 @@ These are places where I don't know that the crate is right.
   on AF or WZ. A test says the crate's values there agree with a pinned
   die-derived Z80 model and FUSE's fixture differs. The sixth, `76` (HALT),
   differs on PC. The FUSE test pins both values of each case and accepts
-  nothing else. It points to `test-data/fuse-z80-validation.md` for the
-  evidence; that file is not in this repository, and I have not read it.
+  nothing else. The evidence and its limits are in
+  [`fuse-z80-validation.md`](https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md).
 - **Bus waveforms are a sample.** The pin waveform tests use selected no-WAIT
   traces. They establish those strobes, not exhaustive equivalence with
   silicon or exact internal register write-back timing.
 - **Tom Harte checks results, not bus cycles.** The harness uses the corpus's
   cycle lists for stimulus and as a budget. It compares register and memory
   state, not the bus trace.
-- **Evidence notes not kept here.** Several tests point to notes under
-  `test-data/` for their evidence. That directory is not in this repository.
+- **Evidence notes live in the emulator's repository.** Several tests point
+  to validation notes for their evidence. Those notes stayed in
+  [`emu198x/emu198x`](https://github.com/emu198x/emu198x/blob/main/test-data) when this crate was extracted, and the tests
+  link to them there.
 
 ## Not modelled
 

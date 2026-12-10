@@ -1,5 +1,5 @@
 //! Arrival/pulse sweep pinned against Perfect Z80 9b0d2e5e, including the
-//! handler's first PUSH AF. See test-data/z80-nmi-deadline-validation.md.
+//! handler's first PUSH AF. See <https://github.com/emu198x/emu198x/blob/main/test-data/z80-nmi-deadline-validation.md>.
 use emu198x_zilog_z80::Z80;
 
 fn tick(cpu: &mut Z80, memory: &mut [u8; 65536]) {

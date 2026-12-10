@@ -20,7 +20,7 @@
 //!
 //! Zilog UM0080 memory-cycle prose requires WR to release half a T-state
 //! before the address/data change. The pinned die-derived comparison in
-//! `test-data/z80-repeat-phase-validation.md` and SpecIde's explicit states
+//! `https://github.com/emu198x/emu198x/blob/main/test-data/z80-repeat-phase-validation.md` and SpecIde's explicit states
 //! corroborate memory release at T3 falling and I/O assertion at T2 rising.
 //!
 //! | cycle | strobe | asserted during |

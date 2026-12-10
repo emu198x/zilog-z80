@@ -2172,7 +2172,7 @@ fn block_output_wz_at_repeat_and_termination_boundaries() {
 }
 
 /// These completed-iteration values agree with a pinned die-derived Z80 model.
-/// FUSE's fixture differs on repeat flags/WZ; see test-data/fuse-z80-validation.md.
+/// FUSE's fixture differs on repeat flags/WZ; see <https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md>.
 #[test]
 fn disputed_repeat_flags_match_die_derived_observations() {
     for (op, af, bc, hl, pc, data, expected_af, expected_bc, expected_hl) in [

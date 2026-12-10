@@ -800,7 +800,7 @@ impl Z80 {
     }
 
     /// Decode either an ordinary M1 byte or an IM 0 acknowledge byte.
-    /// See `test-data/z80-im0-validation.md` for timing and source evidence.
+    /// See `https://github.com/emu198x/emu198x/blob/main/test-data/z80-im0-validation.md` for timing and source evidence.
     fn decode_fetched_opcode(&mut self, opcode: u8) {
         match self.walker.prefix.opcode_prefix() {
             crate::walker::Prefix::None => {
