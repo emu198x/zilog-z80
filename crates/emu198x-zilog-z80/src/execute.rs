@@ -1424,7 +1424,7 @@ fn execute_ini_ind(z80: &mut Z80, increment: bool, repeat: bool) {
 
             // The repeat cycle leaves WZ at the rewound PC + 1.
             // Rak 1.2a's self-modifying INIR/INDR cases expose this value;
-            // see test-data/z80-output-repeat-wz.md for boundary evidence.
+            // see https://github.com/emu198x/emu198x/blob/main/test-data/z80-output-repeat-wz.md for boundary evidence.
             if repeat {
                 if b_after != 0 {
                     z80.regs.pc = z80.regs.pc.wrapping_sub(2);
@@ -1507,7 +1507,7 @@ fn execute_outi_outd(z80: &mut Z80, increment: bool, repeat: bool) {
             // A non-final iteration overwrites the port-derived value.
             // The die-derived Perfect Z80 probe and SpecIde agree on PC + 1;
             // the terminating iteration retains BC +/- 1 above.
-            // See test-data/z80-output-repeat-wz.md.
+            // See https://github.com/emu198x/emu198x/blob/main/test-data/z80-output-repeat-wz.md.
             if repeat {
                 if b_after != 0 {
                     z80.regs.pc = z80.regs.pc.wrapping_sub(2);

@@ -1,5 +1,5 @@
 //! IM1 arrival/pulse outcomes pinned against Perfect Z80 9b0d2e5e.
-//! See test-data/z80-irq-deadline-validation.md.
+//! See <https://github.com/emu198x/emu198x/blob/main/test-data/z80-irq-deadline-validation.md>.
 use emu198x_zilog_z80::Z80;
 
 fn tick(cpu: &mut Z80, memory: &mut [u8; 65536]) {

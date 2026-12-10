@@ -130,7 +130,7 @@ struct FuseObserved {
 
 // Pin both sides of every accepted mismatch. Accepting a whole field would
 // hide unrelated errors (including accumulator changes inside AF).
-// See test-data/fuse-z80-validation.md for the evidence and its limits.
+// See https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md for the evidence and its limits.
 type AcceptedMismatch = (&'static str, u16, u16); // field, observed, reference
 const ACCEPTED_FUSE_DISAGREEMENTS: &[(&str, &[AcceptedMismatch])] = &[
     ("76", &[("PC", 0x0001, 0x0000)]),
