@@ -882,13 +882,7 @@ fn execute_ed(z80: &mut Z80) {
                 if z80.regs.bc != 0 {
                     z80.regs.pc = z80.regs.pc.wrapping_sub(2);
                     z80.regs.wz = z80.regs.pc.wrapping_add(1);
-                    // Repeat path: bits 3/5 of F are replaced with bits 3/5
-                    // of the HIGH BYTE of the new PC. This is a real hardware
-                    // effect discovered via cycle-accurate emulation (SpecIde).
-                    let f = z80.regs.f();
-                    let pc_hi = (z80.regs.pc >> 8) as u8;
-                    z80.regs
-                        .set_f_q((f & !(FLAG_3 | FLAG_5)) | (pc_hi & (FLAG_3 | FLAG_5)));
+                    repeat_yf_xf(z80);
                 } else {
                     z80.walker.done = true;
                 }
@@ -902,10 +896,7 @@ fn execute_ed(z80: &mut Z80) {
                 if z80.regs.bc != 0 {
                     z80.regs.pc = z80.regs.pc.wrapping_sub(2);
                     z80.regs.wz = z80.regs.pc.wrapping_add(1);
-                    let f = z80.regs.f();
-                    let pc_hi = (z80.regs.pc >> 8) as u8;
-                    z80.regs
-                        .set_f_q((f & !(FLAG_3 | FLAG_5)) | (pc_hi & (FLAG_3 | FLAG_5)));
+                    repeat_yf_xf(z80);
                 } else {
                     z80.walker.done = true;
                 }
@@ -1342,11 +1333,7 @@ fn execute_cpi_cpd(z80: &mut Z80, increment: bool, repeat: bool) {
                 if z80.regs.bc != 0 && result != 0 {
                     z80.regs.pc = z80.regs.pc.wrapping_sub(2);
                     z80.regs.wz = z80.regs.pc.wrapping_add(1);
-                    // Repeat: bits 3/5 of F replaced with PC high byte
-                    let f = z80.regs.f();
-                    let pc_hi = (z80.regs.pc >> 8) as u8;
-                    z80.regs
-                        .set_f_q((f & !(FLAG_3 | FLAG_5)) | (pc_hi & (FLAG_3 | FLAG_5)));
+                    repeat_yf_xf(z80);
                 } else {
                     z80.walker.done = true;
                 }
@@ -1521,35 +1508,184 @@ fn execute_outi_outd(z80: &mut Z80, increment: bool, repeat: bool) {
     }
 }
 
-/// Recalculate flags for INIR/INDR/OTIR/OTDR repeat path.
-/// Based on SpecIde's cycle-accurate implementation.
+/// Apply the YF/XF change shared by every repeating block instruction.
+///
+/// When the instruction is going to repeat, YF becomes bit 13 of PC and XF
+/// becomes bit 11, where PC is the address of the ED prefix. Call this after
+/// PC has been moved back. All other flags keep their single-step values.
+///
+/// Source: David Banks, "Undocumented Flags" (Z80Decoder wiki).
+fn repeat_yf_xf(z80: &mut Z80) {
+    let [pc_high, _] = z80.regs.pc.to_be_bytes();
+    // Bits 13 and 11 of PC are bits 5 and 3 of its high byte.
+    let f = (z80.regs.f() & !(FLAG_5 | FLAG_3)) | (pc_high & (FLAG_5 | FLAG_3));
+    z80.regs.set_f_q(f);
+}
+
+/// Adjust the flags of INIR, INDR, OTIR or OTDR when it is going to repeat.
+///
+/// F must hold the single-step result, so NF is bit 7 of the transferred
+/// byte. `b_after` is B after its decrement. HF and PF depend on CF and NF:
+///
+/// | CF | NF | PF toggled by parity of | HF                         |
+/// |----|----|-------------------------|----------------------------|
+/// | 1  | 1  | (B - 1) & 7             | set if B's low nibble is 0 |
+/// | 1  | 0  | (B + 1) & 7             | set if B's low nibble is F |
+/// | 0  | -  | B & 7                   | unchanged                  |
+///
+/// Source: David Banks, "Undocumented Flags" (Z80Decoder wiki); confirmed on
+/// real chips by Peter Helcmanovsky's "Z80 Block Flags Test".
 fn repeat_block_io_flags(z80: &mut Z80, b_after: u8) {
+    repeat_yf_xf(z80);
+
     let mut f = z80.regs.f();
-    let pc_hi = (z80.regs.pc >> 8) as u8;
+    let carry = f & FLAG_C != 0;
+    let byte_bit_7 = f & FLAG_N != 0;
 
-    // Replace bits 3/5 with PC high byte
-    f = (f & !(FLAG_3 | FLAG_5)) | (pc_hi & (FLAG_3 | FLAG_5));
+    let (parity_of, half_carry) = match (carry, byte_bit_7) {
+        (true, true) => (b_after.wrapping_sub(1), b_after & 0x0F == 0x00),
+        (true, false) => (b_after.wrapping_add(1), b_after & 0x0F == 0x0F),
+        (false, _) => (b_after, f & FLAG_H != 0),
+    };
 
-    // Carry adjustment: if C was set, adjust H and recalculate PV
-    let mut acc = b_after;
-    if f & FLAG_C != 0 {
-        acc = if f & FLAG_N != 0 {
-            b_after.wrapping_sub(1)
-        } else {
-            b_after.wrapping_add(1)
-        };
-        // H flag recalculated from B ^ adjusted
-        f = (f & !FLAG_H) | ((b_after ^ acc) & FLAG_H);
-    }
-
-    // PV: parity of (acc & 7), XORed with current PV
-    // SpecIde: acc &= 7; parity of acc; flg ^= parity ? 0 : FLAG_PV
-    let p3 = acc & 0x07;
-    let parity_odd = !p3.count_ones().is_multiple_of(2);
-    // Toggle PV based on parity of the low 3 bits
-    if parity_odd {
+    // An odd number of 1 bits flips PF; an even number leaves it alone.
+    if (parity_of & 0x07).count_ones() % 2 == 1 {
         f ^= FLAG_PV;
     }
-
+    f &= !FLAG_H;
+    if half_carry {
+        f |= FLAG_H;
+    }
     z80.regs.set_f_q(f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F after the block I/O repeat adjustment, given the single-step F.
+    fn block_io_repeat(pc: u16, f: u8, b_after: u8) -> u8 {
+        let mut z80 = Z80::new();
+        z80.regs.pc = pc;
+        z80.regs.set_f(f);
+        repeat_block_io_flags(&mut z80, b_after);
+        assert_eq!(z80.regs.q, z80.regs.f(), "Q must follow F");
+        z80.regs.f()
+    }
+
+    #[test]
+    fn repeat_copies_pc_bits_13_and_11_to_yf_and_xf() {
+        for (pc, f, expected) in [
+            (0x2000, 0xFF, 0xF7), // bit 13 only: XF cleared
+            (0x0800, 0xFF, 0xDF), // bit 11 only: YF cleared
+            (0xD7FF, 0xFF, 0xD7), // every bit except 13 and 11
+            (0x2800, 0x00, 0x28), // both bits, nothing else set
+        ] {
+            let mut z80 = Z80::new();
+            z80.regs.pc = pc;
+            z80.regs.set_f(f);
+            repeat_yf_xf(&mut z80);
+            assert_eq!(z80.regs.f(), expected, "PC={pc:04X} F={f:02X}");
+            assert_eq!(z80.regs.q, expected, "Q must follow F");
+        }
+    }
+
+    #[test]
+    fn repeating_ldxr_and_cpxr_take_yf_and_xf_from_pc() {
+        // (HL) = 0, so A alone decides the single-step YF and XF. Each PC
+        // asks for the opposite: A=10 gives 0/0, A=1A gives 1/1.
+        for (opcode, other_flags) in [
+            (0xB0, FLAG_PV),          // LDIR
+            (0xB8, FLAG_PV),          // LDDR
+            (0xB1, FLAG_PV | FLAG_N), // CPIR
+            (0xB9, FLAG_PV | FLAG_N), // CPDR
+        ] {
+            for (pc, a, yf_xf) in [(0x2800, 0x10, 0x28), (0x1000, 0x1A, 0x00)] {
+                let mut z80 = Z80::new();
+                z80.regs.pc = pc;
+                z80.regs.set_a(a);
+                z80.regs.set_f(0);
+                z80.regs.hl = 0x8000;
+                z80.regs.de = 0x9000;
+                z80.regs.bc = 2;
+
+                // One repeating iteration is 21 T-states.
+                for _ in 0..42 {
+                    z80.tick();
+                    if z80.mreq && z80.rd {
+                        z80.data_in = match z80.addr {
+                            addr if addr == pc => 0xED,
+                            addr if addr == pc + 1 => opcode,
+                            _ => 0,
+                        };
+                    }
+                }
+
+                assert_eq!(z80.regs.pc, pc, "ED {opcode:02X} should repeat");
+                assert_eq!(
+                    z80.regs.f(),
+                    other_flags | yf_xf,
+                    "ED {opcode:02X} at {pc:04X}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn block_io_repeat_with_carry_and_byte_bit_7_set() {
+        for (f, b_after, expected) in [
+            (0x13, 0x10, 0x17), // B-1 ends 111, odd: PF flips on; HF set
+            (0x17, 0x10, 0x13), // the same, PF flips off
+            (0x13, 0x14, 0x03), // B-1 ends 011, even: PF stays; HF clear
+            (0x17, 0x14, 0x07), // the same, PF stays on
+            (0x13, 0x1F, 0x03), // B-1 ends 110, even; low nibble F: HF clear
+        ] {
+            assert_eq!(
+                block_io_repeat(0, f, b_after),
+                expected,
+                "F={f:02X} B={b_after:02X}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_io_repeat_with_carry_and_byte_bit_7_clear() {
+        for (f, b_after, expected) in [
+            (0x11, 0x1F, 0x11), // B+1 ends 000, even: PF stays; HF set
+            (0x15, 0x1F, 0x15), // the same, PF stays on
+            (0x11, 0x10, 0x05), // B+1 ends 001, odd: PF flips on; HF clear
+            (0x15, 0x10, 0x01), // the same, PF flips off
+            (0x15, 0x12, 0x05), // B+1 ends 011, even: PF stays; HF clear
+        ] {
+            assert_eq!(
+                block_io_repeat(0, f, b_after),
+                expected,
+                "F={f:02X} B={b_after:02X}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_io_repeat_with_carry_clear() {
+        for (f, b_after, expected) in [
+            (0x00, 0x1F, 0x04), // B ends 111, odd: PF flips on
+            (0x04, 0x1F, 0x00), // the same, PF flips off
+            (0x02, 0x13, 0x02), // B ends 011, even: PF stays
+            (0x06, 0x10, 0x06), // B ends 000, even; low nibble 0: HF stays clear
+            (0x10, 0x11, 0x14), // B ends 001, odd: PF flips on; HF stays set
+        ] {
+            assert_eq!(
+                block_io_repeat(0, f, b_after),
+                expected,
+                "F={f:02X} B={b_after:02X}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_io_repeat_also_takes_yf_and_xf_from_pc() {
+        // B=10 ends 000, so PF stays and only YF/XF change.
+        assert_eq!(block_io_repeat(0x2800, 0x00, 0x10), 0x28);
+        assert_eq!(block_io_repeat(0xD7FF, 0x28, 0x10), 0x00);
+    }
 }
