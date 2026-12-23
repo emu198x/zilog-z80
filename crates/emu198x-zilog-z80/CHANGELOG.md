@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.1...emu198x-zilog-z80-v0.9.2) - 2026-12-23
+
+### Fixed
+
+- *(zilog-z80)* write the block-repeat flags from published measurements
+
 ## [0.9.1](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.0...emu198x-zilog-z80-v0.9.1) - 2026-12-03
 
 ### Fixed
