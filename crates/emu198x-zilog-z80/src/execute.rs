@@ -1378,35 +1378,13 @@ fn execute_ini_ind(z80: &mut Z80, increment: bool, repeat: bool) {
                 z80.regs.hl = z80.regs.hl.wrapping_sub(1);
             }
 
-            // Flags — verified against FUSE, z80cpp, SpecIde
-            let data = z80.walker.staged.data_lo;
-            let b_after = z80.regs.b(); // B already decremented in exec_count 0
-            let c = z80.regs.c();
-
-            // k = data + ((C ± 1) & 0xFF)
-            let port_adj: u8 = if increment {
-                c.wrapping_add(1)
+            let b_after = z80.regs.b(); // already decremented
+            let c_stepped = if increment {
+                z80.regs.c().wrapping_add(1)
             } else {
-                c.wrapping_sub(1)
+                z80.regs.c().wrapping_sub(1)
             };
-            let k: u16 = data as u16 + port_adj as u16;
-
-            let mut f = 0u8;
-            f |= b_after & (FLAG_S | FLAG_5 | FLAG_3);
-            if b_after == 0 {
-                f |= FLAG_Z;
-            }
-            if data & 0x80 != 0 {
-                f |= FLAG_N;
-            }
-            if k > 0xFF {
-                f |= FLAG_H | FLAG_C;
-            }
-            let p_input = (k as u8 & 0x07) ^ b_after;
-            if p_input.count_ones().is_multiple_of(2) {
-                f |= FLAG_PV;
-            }
-
+            let f = block_io_flags(z80.walker.staged.data_lo, c_stepped, b_after);
             z80.regs.set_f_q(f);
 
             // The repeat cycle leaves WZ at the rewound PC + 1.
@@ -1454,34 +1432,8 @@ fn execute_outi_outd(z80: &mut Z80, increment: bool, repeat: bool) {
                 z80.regs.hl = z80.regs.hl.wrapping_sub(1);
             }
 
-            // Flags — verified against FUSE, z80cpp, SpecIde
-            let data = z80.walker.staged.data_lo;
-            let b_after = z80.regs.b();
-            let l_after = z80.regs.l(); // L AFTER HL adjustment
-
-            // k = data + L (L after HL increment/decrement)
-            let k: u16 = data as u16 + l_after as u16;
-
-            let mut f = 0u8;
-            // S, Z, bits 5, 3 from B (after decrement)
-            f |= b_after & (FLAG_S | FLAG_5 | FLAG_3);
-            if b_after == 0 {
-                f |= FLAG_Z;
-            }
-            // N = bit 7 of data byte
-            if data & 0x80 != 0 {
-                f |= FLAG_N;
-            }
-            // H and C both set if k > 0xFF
-            if k > 0xFF {
-                f |= FLAG_H | FLAG_C;
-            }
-            // P = parity of ((k & 7) ^ B)
-            let p_input = (k as u8 & 0x07) ^ b_after;
-            if p_input.count_ones().is_multiple_of(2) {
-                f |= FLAG_PV;
-            }
-
+            let b_after = z80.regs.b(); // already decremented
+            let f = block_io_flags(z80.walker.staged.data_lo, z80.regs.l(), b_after);
             z80.regs.set_f_q(f);
 
             // MEMPTR
@@ -1492,7 +1444,7 @@ fn execute_outi_outd(z80: &mut Z80, increment: bool, repeat: bool) {
             }
 
             // A non-final iteration overwrites the port-derived value.
-            // The die-derived Perfect Z80 probe and SpecIde agree on PC + 1;
+            // The die-derived Perfect Z80 probe agrees on PC + 1;
             // the terminating iteration retains BC +/- 1 above.
             // See https://github.com/emu198x/emu198x/blob/main/test-data/z80-output-repeat-wz.md.
             if repeat {
@@ -1506,6 +1458,46 @@ fn execute_outi_outd(z80: &mut Z80, increment: bool, repeat: bool) {
             }
         }
     }
+}
+
+/// F after one step of INI, IND, OUTI or OUTD.
+///
+/// `byte` is the value transferred and `b_after` is B after its decrement.
+/// `addend` is the 8-bit register value the CPU adds to `byte`:
+///
+/// - INI: C + 1, wrapped to 8 bits
+/// - IND: C - 1, wrapped to 8 bits
+/// - OUTI and OUTD: L after HL has been stepped
+///
+/// With k = `byte` + `addend`, not wrapped:
+///
+/// - SF, ZF, YF and XF describe the decremented B
+/// - NF is bit 7 of `byte`
+/// - HF and CF are both set if k is above 255
+/// - PF is set if (k & 7) xor B has an even number of 1 bits
+///
+/// The source doesn't say which B the PF formula means. This uses the
+/// decremented one, the same value that sets SF and ZF.
+///
+/// Source: Sean Young, "The Undocumented Z80 Documented", section 4.3,
+/// "I/O Block Instructions".
+fn block_io_flags(byte: u8, addend: u8, b_after: u8) -> u8 {
+    let (k, carry) = byte.overflowing_add(addend);
+
+    let mut f = b_after & (FLAG_S | FLAG_5 | FLAG_3);
+    if b_after == 0 {
+        f |= FLAG_Z;
+    }
+    if byte & 0x80 != 0 {
+        f |= FLAG_N;
+    }
+    if carry {
+        f |= FLAG_H | FLAG_C;
+    }
+    if ((k & 0x07) ^ b_after).count_ones().is_multiple_of(2) {
+        f |= FLAG_PV;
+    }
+    f
 }
 
 /// Apply the YF/XF change shared by every repeating block instruction.
@@ -1687,5 +1679,101 @@ mod tests {
         // B=10 ends 000, so PF stays and only YF/XF change.
         assert_eq!(block_io_repeat(0x2800, 0x00, 0x10), 0x28);
         assert_eq!(block_io_repeat(0xD7FF, 0x28, 0x10), 0x00);
+    }
+
+    #[test]
+    fn block_io_flags_match_values_worked_by_hand() {
+        // (byte, addend, B after, F)
+        for (byte, addend, b_after, expected) in [
+            // SF, ZF, YF and XF from B. k = 0, so PF is the parity of B.
+            (0x00, 0x00, 0x00, 0x44), // ZF; no 1 bits: PF
+            (0x00, 0x00, 0x01, 0x00), // every flag clear
+            (0x00, 0x00, 0x80, 0x80), // SF
+            (0x00, 0x00, 0x20, 0x20), // YF
+            (0x00, 0x00, 0x08, 0x08), // XF
+            (0x00, 0x00, 0x30, 0x24), // YF; two 1 bits: PF
+            // NF from bit 7 of the byte, not of the addend or the sum.
+            (0x80, 0x00, 0x01, 0x02),
+            (0x00, 0x80, 0x01, 0x00),
+            (0x7F, 0x01, 0x01, 0x00), // k = 80
+            // HF and CF: k = FF, then k = 100.
+            (0x7F, 0x80, 0x01, 0x04), // 7 xor 1 = 6: PF
+            (0x7F, 0x81, 0x01, 0x11), // 0 xor 1 = 1: no PF
+            (0x80, 0x80, 0x01, 0x13), // the same, with NF
+            // PF takes only the low three bits of k.
+            (0x01, 0x00, 0x01, 0x04), // 1 xor 1 = 0: PF
+            (0x08, 0x00, 0x01, 0x00), // 0 xor 1 = 1: no PF
+            // k = 1FE; 6 xor FF = F9, six 1 bits: every flag but ZF.
+            (0xFF, 0xFF, 0xFF, 0xBF),
+        ] {
+            assert_eq!(
+                block_io_flags(byte, addend, b_after),
+                expected,
+                "byte={byte:02X} addend={addend:02X} B={b_after:02X}"
+            );
+        }
+    }
+
+    /// F after one block I/O instruction that transfers `byte`.
+    fn run_block_io(opcode: u8, bc: u16, hl: u16, byte: u8, f: u8) -> u8 {
+        let mut z80 = Z80::new();
+        z80.regs.pc = 0x1000;
+        z80.regs.bc = bc;
+        z80.regs.hl = hl;
+        z80.regs.set_f(f);
+
+        // One non-repeating block I/O instruction is 16 T-states.
+        for _ in 0..32 {
+            z80.tick();
+            if z80.mreq && z80.rd {
+                z80.data_in = match z80.addr {
+                    0x1000 => 0xED,
+                    0x1001 => opcode,
+                    _ => byte,
+                };
+            } else if z80.iorq && z80.rd {
+                z80.data_in = byte;
+            }
+        }
+        assert_eq!(z80.regs.pc, 0x1002);
+        assert_eq!(z80.regs.b(), (bc >> 8) as u8 - 1);
+        assert_eq!(z80.regs.q, z80.regs.f(), "Q must follow F");
+        z80.regs.f()
+    }
+
+    #[test]
+    fn block_io_instructions_add_the_stepped_register() {
+        const INI: u8 = 0xA2;
+        const IND: u8 = 0xAA;
+        const OUTI: u8 = 0xA3;
+        const OUTD: u8 = 0xAB;
+
+        // B goes from 2 to 1, so SF, ZF, YF and XF are clear.
+        for (opcode, bc, hl, byte, expected) in [
+            // The stepped register is 80, either side of the carry boundary.
+            (INI, 0x027F, 0x8010, 0x7F, 0x04), // k = FF
+            (INI, 0x027F, 0x8010, 0x80, 0x13), // k = 100
+            (IND, 0x0281, 0x8010, 0x7F, 0x04),
+            (IND, 0x0281, 0x8010, 0x80, 0x13),
+            (OUTI, 0x0210, 0x807F, 0x7F, 0x04),
+            (OUTI, 0x0210, 0x807F, 0x80, 0x13),
+            (OUTD, 0x0210, 0x8081, 0x7F, 0x04),
+            (OUTD, 0x0210, 0x8081, 0x80, 0x13),
+            // FF steps up to 00, so k = FF: no carry, and 7 xor 1 gives PF.
+            (INI, 0x02FF, 0x8010, 0xFF, 0x06),
+            (OUTI, 0x0210, 0x80FF, 0xFF, 0x06),
+            // 00 steps down to FF, so k = 100: carry, and 0 xor 1 gives no PF.
+            (IND, 0x0200, 0x8010, 0x01, 0x11),
+            (OUTD, 0x0210, 0x8000, 0x01, 0x11),
+        ] {
+            // The old F must not leak into the result.
+            for old_f in [0x00, 0xFF] {
+                assert_eq!(
+                    run_block_io(opcode, bc, hl, byte, old_f),
+                    expected,
+                    "ED {opcode:02X} BC={bc:04X} HL={hl:04X} byte={byte:02X} F={old_f:02X}"
+                );
+            }
+        }
     }
 }
