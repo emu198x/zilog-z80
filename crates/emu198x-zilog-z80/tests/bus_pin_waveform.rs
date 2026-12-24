@@ -20,8 +20,8 @@
 //!
 //! Zilog UM0080 memory-cycle prose requires WR to release half a T-state
 //! before the address/data change. The pinned die-derived comparison in
-//! `https://github.com/emu198x/emu198x/blob/main/test-data/z80-repeat-phase-validation.md` and SpecIde's explicit states
-//! corroborate memory release at T3 falling and I/O assertion at T2 rising.
+//! `https://github.com/emu198x/emu198x/blob/main/test-data/z80-repeat-phase-validation.md`
+//! corroborates memory release at T3 falling and I/O assertion at T2 rising.
 //!
 //! | cycle | strobe | asserted during |
 //! |---|---|---|
@@ -129,10 +129,10 @@ fn internal_cycle_waveform() -> String {
 
 /// `JR NZ,e` with Z set — `M1` then the not-taken displacement cycle.
 ///
-/// The Z80 still fetches the displacement byte it is about to ignore, and
-/// FUSE scores it as a plain contended read: `contend_read( PC, 3 )` in
-/// `opcodes_base.c`, the same as any operand fetch. `MStep::ContendPc`
-/// models it as a cycle of its own.
+/// The Z80 still fetches the displacement byte it is about to ignore, as an
+/// ordinary operand read: Tom Harte's cycle lists for `20` show its address
+/// on the bus when the branch is not taken. `MStep::ContendPc` models it as
+/// a cycle of its own.
 fn contend_cycle_waveform() -> String {
     waveform(
         &[0x20, 0x05],
@@ -149,10 +149,9 @@ fn contend_cycle_waveform() -> String {
 ///
 /// The internal cycles are what this case is for. Nothing drives the
 /// address bus during them, so it holds the last address driven — `DE`.
-/// FUSE scores exactly that: `contend_write_no_mreq( DE, 1 )` twice in
-/// `z80_ed.c`, against `contend_read_no_mreq( IR, 1 )` for the internal
-/// cycles of `INC BC`, which follow `M1` and so see the refresh address.
-/// One rule, two addresses.
+/// Tom Harte's cycle lists show that: `DE` for the last two T-states of
+/// `ED A0`, and `IR` for those of `INC BC` (`03`), which follow `M1` and so
+/// see the refresh address. One rule, two addresses.
 fn internal_after_write_waveform() -> String {
     waveform(
         &[0xED, 0xA0],
