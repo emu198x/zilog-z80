@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.2...emu198x-zilog-z80-v0.9.3) - 2026-12-24
+
+### Fixed
+
+- write the block I/O flags from Sean Young's document
+
 ## [0.9.2](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.1...emu198x-zilog-z80-v0.9.2) - 2026-12-23
 
 ### Fixed
