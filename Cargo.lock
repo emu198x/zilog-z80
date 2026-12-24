@@ -31,7 +31,7 @@ checksum = "8be2a90561f36e0c51a746cab7e29b25480ac84e8e22101cfa9ff7c8474f533f"
 
 [[package]]
 name = "emu198x-zilog-z80"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "emu198x-test-skip",
  "isa198x-disasm",
