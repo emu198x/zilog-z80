@@ -7,147 +7,10 @@
 mod support;
 
 use emu198x_zilog_z80::Z80;
-use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
 use support::find_tom_harte_z80_dir;
-
-#[derive(Deserialize)]
-struct TestCase {
-    name: String,
-    initial: State,
-    #[serde(rename = "final")]
-    final_state: State,
-    cycles: Vec<Cycle>, // Used for stimulus/budget, not bus-trace comparison
-}
-
-// Keep nullable bus values, but reject malformed rows and lossy integers.
-#[derive(Deserialize)]
-struct Cycle(Option<u16>, Option<u8>, String);
-
-#[derive(Deserialize)]
-struct State {
-    pc: u16,
-    sp: u16,
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
-    e: u8,
-    f: u8,
-    h: u8,
-    l: u8,
-    i: u8,
-    r: u8,
-    #[serde(default)]
-    #[allow(dead_code)]
-    ei: u8,
-    wz: u16,
-    ix: u16,
-    iy: u16,
-    af_: u16,
-    bc_: u16,
-    de_: u16,
-    hl_: u16,
-    im: u8,
-    #[allow(dead_code)]
-    p: u8,
-    #[serde(default)]
-    q: Option<u8>,
-    iff1: u8,
-    iff2: u8,
-    ram: Vec<(u16, u8)>,
-}
-
-fn setup_z80(z80: &mut Z80, state: &State) {
-    z80.regs.af = ((state.a as u16) << 8) | state.f as u16;
-    z80.regs.bc = ((state.b as u16) << 8) | state.c as u16;
-    z80.regs.de = ((state.d as u16) << 8) | state.e as u16;
-    z80.regs.hl = ((state.h as u16) << 8) | state.l as u16;
-    z80.regs.af_alt = state.af_;
-    z80.regs.bc_alt = state.bc_;
-    z80.regs.de_alt = state.de_;
-    z80.regs.hl_alt = state.hl_;
-    z80.regs.ix = state.ix;
-    z80.regs.iy = state.iy;
-    z80.regs.sp = state.sp;
-    z80.regs.pc = state.pc;
-    z80.regs.i = state.i;
-    z80.regs.r = state.r;
-    z80.regs.wz = state.wz;
-    z80.regs.im = state.im;
-    z80.regs.iff1 = state.iff1 != 0;
-    z80.regs.iff2 = state.iff2 != 0;
-    // Q register (if present in initial state)
-    z80.regs.q = state.q.unwrap_or(0);
-}
-
-fn check_z80(z80: &Z80, expected: &State, mem: &[u8; 65536]) -> Vec<String> {
-    let mut errors = Vec::new();
-
-    macro_rules! check {
-        ($name:expr, $got:expr, $exp:expr) => {
-            if $got != $exp {
-                errors.push(format!(
-                    "{}: got {:#06X}, expected {:#06X}",
-                    $name, $got, $exp
-                ));
-            }
-        };
-    }
-
-    check!(
-        "AF",
-        z80.regs.af,
-        ((expected.a as u16) << 8) | expected.f as u16
-    );
-    check!(
-        "BC",
-        z80.regs.bc,
-        ((expected.b as u16) << 8) | expected.c as u16
-    );
-    check!(
-        "DE",
-        z80.regs.de,
-        ((expected.d as u16) << 8) | expected.e as u16
-    );
-    check!(
-        "HL",
-        z80.regs.hl,
-        ((expected.h as u16) << 8) | expected.l as u16
-    );
-    check!("AF'", z80.regs.af_alt, expected.af_);
-    check!("BC'", z80.regs.bc_alt, expected.bc_);
-    check!("DE'", z80.regs.de_alt, expected.de_);
-    check!("HL'", z80.regs.hl_alt, expected.hl_);
-    check!("IX", z80.regs.ix, expected.ix);
-    check!("IY", z80.regs.iy, expected.iy);
-    check!("SP", z80.regs.sp, expected.sp);
-    check!("PC", z80.regs.pc, expected.pc);
-    check!("WZ", z80.regs.wz, expected.wz);
-    check!("I", z80.regs.i as u16, expected.i as u16);
-    check!("R", z80.regs.r as u16, expected.r as u16);
-    check!("IFF1", z80.regs.iff1 as u16, expected.iff1 as u16);
-    check!("IFF2", z80.regs.iff2 as u16, expected.iff2 as u16);
-    check!("IM", z80.regs.im as u16, expected.im as u16);
-
-    // Check Q register if expected value is present
-    if let Some(expected_q) = expected.q {
-        check!("Q", z80.regs.q as u16, expected_q as u16);
-    }
-
-    // Check memory
-    for &(addr, val) in &expected.ram {
-        if mem[addr as usize] != val {
-            errors.push(format!(
-                "RAM[{:#06X}]: got {:#04X}, expected {:#04X}",
-                addr, mem[addr as usize], val
-            ));
-        }
-    }
-
-    errors
-}
+use support::harte::{Cycle, TestCase, check_z80, opcode_files, parse_opcode_tests, setup_z80};
 
 /// Run a single test case: set up initial state, run one instruction, compare.
 fn run_test(test: &TestCase) -> Vec<String> {
@@ -222,13 +85,7 @@ fn run_test(test: &TestCase) -> Vec<String> {
     }
 
     // Compare final state
-    check_z80(&z80, &test.final_state, &mem)
-}
-
-fn parse_opcode_tests(data: &str, path: &Path) -> Vec<TestCase> {
-    let tests: Vec<TestCase> = serde_json::from_str(data).expect("Failed to parse JSON");
-    assert!(!tests.is_empty(), "no test cases in {}", path.display());
-    tests
+    check_z80(&z80, &test.final_state, |addr| mem[addr as usize])
 }
 
 #[test]
@@ -299,32 +156,14 @@ fn run_all() {
 }
 
 fn run_all_from_dir(test_path: &Path) {
-    let read_dir = match std::fs::read_dir(test_path) {
-        Ok(read_dir) => read_dir,
-        Err(error) => panic!(
-            "failed to read test directory {}: {error}",
-            test_path.display()
-        ),
-    };
-
-    let mut entries: Vec<_> = read_dir
-        .map(|entry| entry.expect("failed to read corpus directory entry"))
-        .filter(|entry| entry.path().extension().and_then(|s| s.to_str()) == Some("json"))
-        .collect();
-    entries.sort_by_key(|e| e.file_name());
-    assert!(
-        !entries.is_empty(),
-        "no opcode JSON files in {}",
-        test_path.display()
-    );
+    let entries = opcode_files(test_path);
 
     let mut total_pass = 0usize;
     let mut total_accepted = 0usize;
     let mut total_fail = 0usize;
     let mut failed_opcodes: HashMap<String, Vec<String>> = HashMap::new();
 
-    for entry in &entries {
-        let path = entry.path();
+    for path in &entries {
         let Some(stem) = path.file_stem() else {
             panic!("missing file stem for {}", path.display());
         };
@@ -332,7 +171,7 @@ fn run_all_from_dir(test_path: &Path) {
             panic!("non-utf8 file stem for {}", path.display());
         };
         let name = name.to_string();
-        let (pass, accepted, fail, failures) = run_opcode_tests(&path);
+        let (pass, accepted, fail, failures) = run_opcode_tests(path);
         total_pass += pass;
         total_accepted += accepted;
         total_fail += fail;

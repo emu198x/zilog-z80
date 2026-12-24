@@ -13,75 +13,14 @@ use std::path::{Path, PathBuf};
 use emu198x_zilog_z80::Z80;
 use support::find_zex_binary;
 
-const ZEX_CHECKPOINT_LABELS: [&str; 67] = [
-    "<adc,sbc> hl,<bc,de,hl,sp>....",
-    "add hl,<bc,de,hl,sp>..........",
-    "add ix,<bc,de,ix,sp>..........",
-    "add iy,<bc,de,iy,sp>..........",
-    "aluop a,nn....................",
-    "aluop a,<b,c,d,e,h,l,(hl),a>..",
-    "aluop a,<ixh,ixl,iyh,iyl>.....",
-    "aluop a,(<ix,iy>+1)...........",
-    "bit n,(<ix,iy>+1).............",
-    "bit n,<b,c,d,e,h,l,(hl),a>....",
-    "cpd<r>........................",
-    "cpi<r>........................",
-    "<daa,cpl,scf,ccf>.............",
-    "<inc,dec> a...................",
-    "<inc,dec> b...................",
-    "<inc,dec> bc..................",
-    "<inc,dec> c...................",
-    "<inc,dec> d...................",
-    "<inc,dec> de..................",
-    "<inc,dec> e...................",
-    "<inc,dec> h...................",
-    "<inc,dec> hl..................",
-    "<inc,dec> ix..................",
-    "<inc,dec> iy..................",
-    "<inc,dec> l...................",
-    "<inc,dec> (hl)................",
-    "<inc,dec> sp..................",
-    "<inc,dec> (<ix,iy>+1).........",
-    "<inc,dec> ixh.................",
-    "<inc,dec> ixl.................",
-    "<inc,dec> iyh.................",
-    "<inc,dec> iyl.................",
-    "ld <bc,de>,(nnnn).............",
-    "ld hl,(nnnn)..................",
-    "ld sp,(nnnn)..................",
-    "ld <ix,iy>,(nnnn).............",
-    "ld (nnnn),<bc,de>.............",
-    "ld (nnnn),hl..................",
-    "ld (nnnn),sp..................",
-    "ld (nnnn),<ix,iy>.............",
-    "ld <bc,de,hl,sp>,nnnn.........",
-    "ld <ix,iy>,nnnn...............",
-    "ld a,<(bc),(de)>..............",
-    "ld <b,c,d,e,h,l,(hl),a>,nn....",
-    "ld (<ix,iy>+1),nn.............",
-    "ld <b,c,d,e>,(<ix,iy>+1)......",
-    "ld <h,l>,(<ix,iy>+1)..........",
-    "ld a,(<ix,iy>+1)..............",
-    "ld <ixh,ixl,iyh,iyl>,nn.......",
-    "ld <bcdehla>,<bcdehla>........",
-    "ld <bcdexya>,<bcdexya>........",
-    "ld a,(nnnn) / ld (nnnn),a.....",
-    "ldd<r> (1)....................",
-    "ldd<r> (2)....................",
-    "ldi<r> (1)....................",
-    "ldi<r> (2)....................",
-    "neg...........................",
-    "<rrd,rld>.....................",
-    "<rlca,rrca,rla,rra>...........",
-    "shf/rot (<ix,iy>+1)...........",
-    "shf/rot <b,c,d,e,h,l,(hl),a>..",
-    "<set,res> n,<bcdehl(hl)a>.....",
-    "<set,res> n,(<ix,iy>+1).......",
-    "ld (<ix,iy>+1),<b,c,d,e>......",
-    "ld (<ix,iy>+1),<h,l>..........",
-    "ld (<ix,iy>+1),a..............",
-    "ld (<bc,de>),a................",
-];
+/// Tests in each exerciser. Both programs are the same length.
+const ZEX_CHECKPOINT_COUNT: usize = 67;
+
+// Where the exerciser keeps its tests, read from the .COM files themselves: a
+// zero-terminated table of addresses, each pointing at a test whose name, a
+// `$`-terminated string, starts 65 bytes in.
+const ZEX_TEST_TABLE: usize = 0x013A;
+const ZEX_TEST_NAME_OFFSET: usize = 65;
 
 const ZEX_CHECKPOINT_ENV: &str = "EMU198X_ZEX_CHECKPOINT";
 const ZEX_SNAPSHOT_DIR_ENV: &str = "EMU198X_ZEX_SNAPSHOT_DIR";
@@ -146,6 +85,7 @@ struct ZexRunResult {
     stopped_at_requested_checkpoint: bool,
     resumed_from_checkpoint: Option<usize>,
     checkpoints: Vec<ZexCheckpoint>,
+    expected_labels: Vec<String>,
     last_line: Option<String>,
 }
 
@@ -219,8 +159,43 @@ impl ZexHarnessState {
     }
 }
 
+/// The test names a .COM file holds, in the order it runs them.
+///
+/// Labels come from the console. This list is what they are checked against, so
+/// a CPU fault that skips, repeats or garbles a test can't pass unnoticed. A
+/// file without a readable table gives a short list, which `load_zex_binary`
+/// rejects.
+fn labels_in_binary(com: &[u8]) -> Vec<String> {
+    let from = |address: usize| com.get(address.checked_sub(0x0100)?..);
+    let mut labels = Vec::new();
+    while let Some(&[low, high, ..]) = from(ZEX_TEST_TABLE + labels.len() * 2) {
+        let test = usize::from(u16::from_le_bytes([low, high]));
+        let Some(name) = from(test + ZEX_TEST_NAME_OFFSET) else {
+            break;
+        };
+        let Some(end) = name.iter().position(|&byte| byte == b'$') else {
+            break;
+        };
+        if test == 0 {
+            break;
+        }
+        labels.push(clean_label(&String::from_utf8_lossy(&name[..end])));
+    }
+    labels
+}
+
+/// Drop the dots that pad a test name to a fixed width.
+fn clean_label(text: &str) -> String {
+    text.trim().trim_end_matches('.').to_string()
+}
+
+/// Read a checkpoint from a finished console line: the label the exerciser
+/// printed, then its verdict.
+///
+/// A verdict under any label but the next one in `expected` is an error.
 fn parse_checkpoint_line(
     line: &str,
+    expected: &[String],
     checkpoints_seen: usize,
     cycle_count: u64,
 ) -> Result<Option<ZexCheckpoint>, String> {
@@ -232,25 +207,29 @@ fn parse_checkpoint_line(
         return Ok(None);
     }
 
-    let Some(label) = ZEX_CHECKPOINT_LABELS.get(checkpoints_seen).copied() else {
-        return Ok(None);
-    };
-
-    if !trimmed.starts_with(label) {
-        return Ok(None);
-    }
-
-    let status = if trimmed.contains("ERROR") {
-        ZexCheckpointStatus::Error
-    } else if trimmed.contains("OK") {
-        ZexCheckpointStatus::Ok
+    let (printed, status) = if let Some((printed, _)) = trimmed.split_once("ERROR") {
+        (printed, ZexCheckpointStatus::Error)
+    } else if let Some((printed, _)) = trimmed.split_once("OK") {
+        (printed, ZexCheckpointStatus::Ok)
     } else {
         return Ok(None);
     };
 
+    // Output after the last test is not a checkpoint.
+    let Some(next) = expected.get(checkpoints_seen) else {
+        return Ok(None);
+    };
+    let label = clean_label(printed);
+    if label != *next {
+        return Err(format!(
+            "checkpoint {} printed the label {label:?}, but the binary lists {next:?}",
+            checkpoints_seen + 1
+        ));
+    }
+
     Ok(Some(ZexCheckpoint {
         index: checkpoints_seen + 1,
-        label: label.to_string(),
+        label,
         status,
         line: trimmed.to_string(),
         cycle_count,
@@ -267,10 +246,17 @@ fn load_zex_binary(suite: ZexSuite) -> Vec<u8> {
         Err(message) => panic!("{message}"),
     };
 
-    match std::fs::read(&path) {
+    let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => panic!("failed to read {}: {error}", path.display()),
-    }
+    };
+    assert_eq!(
+        labels_in_binary(&bytes).len(),
+        ZEX_CHECKPOINT_COUNT,
+        "{} does not list the expected number of tests",
+        path.display()
+    );
+    bytes
 }
 
 fn zex_checkpoint_target_from_env(suite: ZexSuite) -> usize {
@@ -279,7 +265,7 @@ fn zex_checkpoint_target_from_env(suite: ZexSuite) -> usize {
             "{} checkpoint selection unavailable ({error}); set {} to a value from 1 to {}",
             suite.display_name(),
             ZEX_CHECKPOINT_ENV,
-            ZEX_CHECKPOINT_LABELS.len()
+            ZEX_CHECKPOINT_COUNT
         )
     });
 
@@ -292,10 +278,10 @@ fn zex_checkpoint_target_from_env(suite: ZexSuite) -> usize {
     };
 
     assert!(
-        (1..=ZEX_CHECKPOINT_LABELS.len()).contains(&parsed),
+        (1..=ZEX_CHECKPOINT_COUNT).contains(&parsed),
         "{} must be between 1 and {}",
         ZEX_CHECKPOINT_ENV,
-        ZEX_CHECKPOINT_LABELS.len()
+        ZEX_CHECKPOINT_COUNT
     );
 
     parsed
@@ -480,6 +466,10 @@ fn load_zex_snapshot(
     let mut mem = [0u8; 65_536];
     mem.copy_from_slice(memory_bytes);
 
+    // A snapshot is usually saved during the print call that ended the line. That
+    // call has been handled, so don't print its text again.
+    let bdos_call_active = at_bdos_fetch(&metadata.z80);
+
     Ok(ZexHarnessState {
         source_com: metadata.source_com,
         mem: CpmMemory { mem },
@@ -487,7 +477,7 @@ fn load_zex_snapshot(
         console: ZexConsole::default(),
         checkpoints: metadata.checkpoints,
         cycle_count: metadata.cycle_count,
-        bdos_call_active: false,
+        bdos_call_active,
         last_line: None,
     })
 }
@@ -550,11 +540,11 @@ fn assert_full_zex_success(suite: ZexSuite, result: &ZexRunResult) {
     );
     assert_eq!(
         result.checkpoints.len(),
-        ZEX_CHECKPOINT_LABELS.len(),
+        ZEX_CHECKPOINT_COUNT,
         "{} reported {} checkpoints instead of {}",
         suite.display_name(),
         result.checkpoints.len(),
-        ZEX_CHECKPOINT_LABELS.len()
+        ZEX_CHECKPOINT_COUNT
     );
     assert_eq!(
         tests_fail,
@@ -603,7 +593,7 @@ fn assert_checkpoint_target_hit(suite: ZexSuite, result: &ZexRunResult, target: 
     );
     assert_eq!(
         checkpoint.label,
-        ZEX_CHECKPOINT_LABELS[target - 1],
+        result.expected_labels[target - 1],
         "{} checkpoint {} label mismatch",
         suite.display_name(),
         target
@@ -655,8 +645,14 @@ impl CpmMemory {
     }
 }
 
+/// Is the CPU fetching the opcode at the BDOS entry point?
+fn at_bdos_fetch(z80: &Z80) -> bool {
+    z80.m1 && z80.addr == 0x0005
+}
+
 /// Run a ZEX .COM file, returning the console output and completion status.
 fn run_zex(suite: ZexSuite, com_data: &[u8], options: ZexRunOptions) -> ZexRunResult {
+    let expected_labels = labels_in_binary(com_data);
     let mut resumed_from_checkpoint = None;
     // A complete validation must execute every checkpoint in this run.
     // Resuming is only a targeted debugging convenience, never a full-suite gate.
@@ -702,7 +698,7 @@ fn run_zex(suite: ZexSuite, com_data: &[u8], options: ZexRunOptions) -> ZexRunRe
         }
 
         // Check for BDOS call: handle it once when the M1 fetch at $0005 begins.
-        let at_bdos_fetch = state.z80.m1 && state.z80.addr == 0x0005;
+        let at_bdos_fetch = at_bdos_fetch(&state.z80);
         if at_bdos_fetch && !state.bdos_call_active {
             state.bdos_call_active = true;
             let func = state.z80.regs.bc & 0xFF; // C register = BDOS function
@@ -740,7 +736,12 @@ fn run_zex(suite: ZexSuite, com_data: &[u8], options: ZexRunOptions) -> ZexRunRe
                 completed = true;
             }
 
-            match parse_checkpoint_line(&line, state.checkpoints.len(), state.cycle_count) {
+            match parse_checkpoint_line(
+                &line,
+                &expected_labels,
+                state.checkpoints.len(),
+                state.cycle_count,
+            ) {
                 Ok(Some(checkpoint)) => {
                     let checkpoint_index = checkpoint.index;
                     let checkpoint_failed = checkpoint.status == ZexCheckpointStatus::Error;
@@ -809,7 +810,12 @@ fn run_zex(suite: ZexSuite, com_data: &[u8], options: ZexRunOptions) -> ZexRunRe
         if is_zex_completion_line(&line) {
             completed = true;
         }
-        match parse_checkpoint_line(&line, state.checkpoints.len(), state.cycle_count) {
+        match parse_checkpoint_line(
+            &line,
+            &expected_labels,
+            state.checkpoints.len(),
+            state.cycle_count,
+        ) {
             Ok(Some(checkpoint)) => state.checkpoints.push(checkpoint),
             Ok(None) => {}
             Err(message) => panic!("{message}\nlast line: {line}"),
@@ -824,6 +830,7 @@ fn run_zex(suite: ZexSuite, com_data: &[u8], options: ZexRunOptions) -> ZexRunRe
         stopped_at_requested_checkpoint,
         resumed_from_checkpoint,
         checkpoints: state.checkpoints,
+        expected_labels,
         last_line: state.last_line,
     }
 }
@@ -872,16 +879,65 @@ fn run_zexall_checkpoint() {
     assert_checkpoint_target_hit(ZexSuite::All, &result, target);
 }
 
+fn made_up_labels() -> Vec<String> {
+    ["first <x,y>", "second", "third (1)"]
+        .map(String::from)
+        .to_vec()
+}
+
+/// A .COM image holding only a test table and the given names.
+fn com_with_tests(names: &[&str]) -> Vec<u8> {
+    let table = ZEX_TEST_TABLE - 0x0100;
+    let mut com = vec![0; table + names.len() * 2 + 2];
+    for (index, name) in names.iter().enumerate() {
+        let address = (0x0100 + com.len()) as u16;
+        com[table + index * 2..][..2].copy_from_slice(&address.to_le_bytes());
+        com.extend_from_slice(&[0; ZEX_TEST_NAME_OFFSET]);
+        com.extend_from_slice(name.as_bytes());
+        com.push(b'$');
+    }
+    com
+}
+
 #[test]
-fn parse_checkpoint_line_uses_expected_order() {
-    let checkpoint = parse_checkpoint_line("<adc,sbc> hl,<bc,de,hl,sp>....  OK", 0, 12_345)
+fn labels_are_read_from_the_binary_in_order() {
+    let com = com_with_tests(&["first <x,y>....", "second.........", "third (1)......"]);
+    assert_eq!(labels_in_binary(&com), made_up_labels());
+    assert!(labels_in_binary(&[0x76]).is_empty());
+    // A table that runs off the end of the file stops there.
+    assert_eq!(labels_in_binary(&com[..com.len() - 1]).len(), 2);
+}
+
+#[test]
+fn checkpoint_label_comes_from_the_printed_line() {
+    let checkpoint = parse_checkpoint_line("second.....  OK", &made_up_labels(), 1, 12_345)
         .expect("checkpoint line should parse")
         .expect("checkpoint line should produce a checkpoint");
 
-    assert_eq!(checkpoint.index, 1);
-    assert_eq!(checkpoint.label, ZEX_CHECKPOINT_LABELS[0]);
+    assert_eq!(checkpoint.index, 2);
+    assert_eq!(checkpoint.label, "second");
     assert_eq!(checkpoint.status, ZexCheckpointStatus::Ok);
     assert_eq!(checkpoint.cycle_count, 12_345);
+}
+
+#[test]
+fn error_line_is_a_failed_checkpoint() {
+    let line = "first <x,y>....  ERROR **** crc expected:01234567 found:89abcdef";
+    let checkpoint = parse_checkpoint_line(line, &made_up_labels(), 0, 1)
+        .expect("error line should parse")
+        .expect("error line should produce a checkpoint");
+    assert_eq!(checkpoint.label, "first <x,y>");
+    assert_eq!(checkpoint.status, ZexCheckpointStatus::Error);
+    assert_eq!(checkpoint.line, line);
+}
+
+#[test]
+fn checkpoint_out_of_order_or_garbled_is_rejected() {
+    for line in ["third (1)..  OK", "first <x,y>..  OK", "secomd..  OK", "OK"] {
+        let error = parse_checkpoint_line(line, &made_up_labels(), 1, 1)
+            .expect_err("only the second label is due");
+        assert!(error.contains("checkpoint 2"), "{error}");
+    }
 }
 
 #[test]
@@ -897,15 +953,13 @@ fn console_capture_splits_crlf_lines() {
 fn tests_complete_line_is_treated_as_completion() {
     assert!(is_zex_completion_line("Tests complete"));
     assert!(is_zex_completion_line("Tests complete  OK"));
-    assert!(!is_zex_completion_line(
-        "ld a,(nnnn) / ld (nnnn),a.....  OK"
-    ));
+    assert!(!is_zex_completion_line("second.....  OK"));
 }
 
 #[test]
 fn extra_output_after_final_checkpoint_is_ignored() {
     assert!(
-        parse_checkpoint_line("  OK", ZEX_CHECKPOINT_LABELS.len(), 99)
+        parse_checkpoint_line("  OK", &made_up_labels(), 3, 99)
             .expect("extra line should not error")
             .is_none()
     );
@@ -926,9 +980,9 @@ fn unique_test_snapshot_dir(test_name: &str) -> PathBuf {
 fn ok_checkpoint(index: usize, cycle_count: u64) -> ZexCheckpoint {
     ZexCheckpoint {
         index,
-        label: ZEX_CHECKPOINT_LABELS[index - 1].to_string(),
+        label: format!("test {index}"),
         status: ZexCheckpointStatus::Ok,
-        line: format!("{}  OK", ZEX_CHECKPOINT_LABELS[index - 1]),
+        line: format!("test {index}....  OK"),
         cycle_count,
     }
 }
@@ -960,7 +1014,7 @@ fn zex_snapshot_roundtrip_restores_harness_state() {
     assert_eq!(restored.z80.regs.a(), 0x89);
     assert_eq!(restored.cycle_count, 98_765);
     assert_eq!(restored.checkpoints.len(), 1);
-    assert_eq!(restored.checkpoints[0].label, ZEX_CHECKPOINT_LABELS[0]);
+    assert_eq!(restored.checkpoints[0].label, "test 1");
     assert!(restored.console.output.is_empty());
     assert!(!restored.bdos_call_active);
 
@@ -1055,6 +1109,43 @@ fn full_zex_run_ignores_previously_passed_checkpoints() {
     assert!(result.checkpoints.is_empty());
     assert!(!result.completed);
     assert!(result.cycle_count < 1_000);
+}
+
+/// Resuming between two tests must not repeat the first one's verdict.
+#[test]
+fn resumed_run_does_not_repeat_the_last_print_call() {
+    let snapshot_dir = unique_test_snapshot_dir("resume-print");
+    // Two calls to print the string at DE, then HALT.
+    let mut com = com_with_tests(&["first", "second"]);
+    let texts = 0x0100 + com.len() as u16;
+    let one = b"first...  OK\r\n$";
+    com.extend_from_slice(one);
+    com.extend_from_slice(b"second...  OK\r\n$");
+    let [low, high] = texts.to_le_bytes();
+    let [next_low, next_high] = (texts + one.len() as u16).to_le_bytes();
+    let program = [
+        0x0E, 9, 0x11, low, high, 0xCD, 5, 0, 0x11, next_low, next_high, 0xCD, 5, 0, 0x76,
+    ];
+    com[..program.len()].copy_from_slice(&program);
+
+    let run_to = |target| {
+        run_zex(
+            ZexSuite::Doc,
+            &com,
+            ZexRunOptions {
+                stop_after_checkpoint: Some(target),
+                snapshot_dir: Some(snapshot_dir.clone()),
+            },
+        )
+    };
+    let first = run_to(1);
+    let second = run_to(2);
+    let _ = std::fs::remove_dir_all(&snapshot_dir);
+
+    assert_checkpoint_target_hit(ZexSuite::Doc, &first, 1);
+    assert_checkpoint_target_hit(ZexSuite::Doc, &second, 2);
+    assert_eq!(second.resumed_from_checkpoint, Some(1));
+    assert_eq!(second.output, "second...  OK\r\n");
 }
 
 #[test]

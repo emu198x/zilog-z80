@@ -111,6 +111,7 @@ FUSE is an emulator, not a measurement of hardware.
 | Area | Checked against |
 |---|---|
 | Per-instruction register and memory results | Tom Harte's Z80 single-step corpus, with no accepted differences |
+| Address, data and strobes on every T-state | Tom Harte's Z80 single-step corpus, all 1,604,000 cases, with no accepted differences |
 | Per-T-state bus events and final state | FUSE's Z80 fixture suite, with six pinned disagreements (see Uncertainties) |
 | Repeat block instructions' flags and WZ after an iteration | A separate calculation of the published rules, which reproduces Tom Harte's 5,000 cases for these opcodes |
 | Instruction behaviour | Frank Cringle's ZEXDOC and ZEXALL exercisers |
@@ -154,9 +155,10 @@ These are places where I don't know that the crate is right.
 - **Bus waveforms are a sample.** The pin waveform tests use selected no-WAIT
   traces. They establish those strobes, not exhaustive equivalence with
   silicon or exact internal register write-back timing.
-- **Tom Harte checks results, not bus cycles.** The harness uses the corpus's
-  cycle lists for stimulus and as a budget. It compares register and memory
-  state, not the bus trace.
+- **The bus traces have limits.** The Tom Harte corpus records one row per
+  T-state, so it can't show which half of a T-state a strobe starts or ends in.
+  It leaves out the refresh `/MREQ`, `M1`, `HALT` and `WAIT`, and never raises
+  an interrupt.
 - **Evidence notes live in the emulator's repository.** Several tests point
   to validation notes for their evidence. Those notes stayed in
   [`emu198x/emu198x`](https://github.com/emu198x/emu198x/blob/main/test-data) when this crate was extracted, and the tests

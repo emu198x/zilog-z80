@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod harte;
+
 use std::path::{Path, PathBuf};
 
 // The shared corpora live in the *umbrella* checkout at

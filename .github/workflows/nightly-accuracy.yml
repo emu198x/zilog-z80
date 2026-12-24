@@ -87,6 +87,9 @@ jobs:
       - name: Run harte-z80
         run: cargo test --release -p emu198x-zilog-z80 --test single_step_tests run_all -- --include-ignored --nocapture
 
+      - name: Run harte-z80 bus traces
+        run: cargo test --release -p emu198x-zilog-z80 --test bus_trace_tests -- --include-ignored --nocapture
+
   fuse-z80:
     name: fuse-z80
     runs-on: ubuntu-latest
