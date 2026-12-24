@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.3...emu198x-zilog-z80-v0.9.4) - 2026-12-24
+
+### Added
+
+- offer the crate under MIT or Apache-2.0
+
 ## [0.9.3](https://github.com/emu198x/zilog-z80/compare/emu198x-zilog-z80-v0.9.2...emu198x-zilog-z80-v0.9.3) - 2026-12-24
 
 ### Fixed
