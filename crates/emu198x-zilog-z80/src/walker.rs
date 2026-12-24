@@ -5,9 +5,8 @@ use crate::z80::{IntAckPhase, InternalPhase, IoPhase, MemPhase, NmiAckPhase, Pha
 /// Staged data accumulated across MSteps within an instruction.
 /// Execute steps consume this data to apply the operation.
 ///
-/// Public so the FUSE-corpus integration test (`tests/z80_fuse.rs`) can
-/// inspect mid-instruction state to align bus events with T-states.
-/// Treat as crate-internal — production consumers should use `Z80`'s
+/// Public so that tests outside this crate can inspect mid-instruction
+/// state. Treat as crate-internal — production consumers should use `Z80`'s
 /// public pin signals instead.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Staged {
@@ -29,7 +28,7 @@ pub struct Staged {
 
 /// Prefix state for multi-byte opcodes.
 ///
-/// Public for the FUSE-corpus integration test; treat as crate-internal.
+/// Public for tests outside this crate; treat as crate-internal.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[allow(clippy::upper_case_acronyms)]
 pub enum Prefix {
@@ -109,7 +108,7 @@ impl Prefix {
 
 /// Walker state — tracks progress through an instruction's MStep sequence.
 ///
-/// Public for the FUSE-corpus integration test; treat as crate-internal.
+/// Public for tests outside this crate; treat as crate-internal.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Walker {
     /// The current MStep sequence being executed.
