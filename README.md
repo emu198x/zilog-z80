@@ -183,4 +183,5 @@ The crate is versioned on its own and bumps only when it changes; see the
 Releases go through release-plz: merging its release pull request tags the
 crate and publishes it.
 
-Licensed GPL-2.0-or-later.
+Licensed under MIT or Apache-2.0, whichever you prefer. The repository's
+`docs/provenance.md` says how we checked the code.
