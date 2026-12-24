@@ -100,14 +100,14 @@ pub struct Z80 {
     // === Internal state ===
     /// Current half-cycle state in the state machine.
     ///
-    /// Public so the FUSE-corpus integration test
-    /// (`tests/z80_fuse.rs`) can align bus events with T-states.
+    /// Public so that tests outside this crate can align bus events with
+    /// T-states.
     /// Production consumers should never read this — use the pin
     /// signals (`mreq`, `rd`, etc.) instead.
     pub phase: Phase,
     /// MStep sequence walker — tracks instruction progress and staged data.
     ///
-    /// Public for the FUSE-corpus integration test (see note on `phase`).
+    /// Public for tests outside this crate (see note on `phase`).
     pub walker: Walker,
     /// EI was just executed — defer interrupt check by one instruction.
     pub(crate) ei_pending: bool,
@@ -234,7 +234,7 @@ pub enum BusOp {
 /// these phases one half-cycle at a time. Bus signals are set at specific
 /// phases to match the real Z80's pin timing.
 ///
-/// Public for the FUSE-corpus integration test; treat as crate-internal.
+/// Public for tests outside this crate; treat as crate-internal.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
     /// M1 opcode fetch: T1 through T4, rise and fall.
@@ -593,8 +593,7 @@ impl Z80 {
     /// the shadow flags; call it once per `tick()`.
     ///
     /// Hosts that already drive the bus from their own latch (e.g.
-    /// the FUSE-corpus integration test, which records every signal
-    /// transition) can keep using the raw `mreq` / `iorq` / `rd` /
+    /// a test that records every signal transition) can keep using the raw `mreq` / `iorq` / `rd` /
     /// `wr` pins; they remain part of the public surface and are
     /// unchanged. `bus_request` is purely an ergonomic dispatcher
     /// helper for "ordinary" machines.

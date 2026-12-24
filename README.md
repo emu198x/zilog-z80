@@ -103,16 +103,14 @@ save and resume at every edge of a running memory and I/O program.
 
 Each row is a group of tests in
 [`tests/`](https://github.com/emu198x/zilog-z80/tree/main/crates/emu198x-zilog-z80/tests).
-The Tom Harte, FUSE and ZEX rows need corpora that are not in this repository.
+The Tom Harte and ZEX rows need corpora that are not in this repository.
 They are ignored by default and run nightly in the repository's
 [accuracy workflow](https://github.com/emu198x/zilog-z80/blob/main/.github/workflows/nightly-accuracy.yml).
-FUSE is an emulator, not a measurement of hardware.
 
 | Area | Checked against |
 |---|---|
 | Per-instruction register and memory results | Tom Harte's Z80 single-step corpus, with no accepted differences |
 | Address, data and strobes on every T-state | Tom Harte's Z80 single-step corpus, all 1,604,000 cases, with no accepted differences |
-| Per-T-state bus events and final state | FUSE's Z80 fixture suite, with six pinned disagreements (see Uncertainties) |
 | Repeat block instructions' flags and WZ after an iteration | A separate calculation of the published rules, which reproduces Tom Harte's 5,000 cases for these opcodes |
 | Instruction behaviour | Frank Cringle's ZEXDOC and ZEXALL exercisers |
 | Bus pin waveforms | Zilog UM0080 memory-cycle prose, with a die-derived comparison as corroboration |
@@ -144,14 +142,6 @@ These are places where I don't know that the crate is right.
   mixed-instruction timing discrepancy is waiting for a hardware capture.
   ([emu198x#2532](https://github.com/emu198x/emu198x/issues/2532),
   [emu198x#2366](https://github.com/emu198x/emu198x/pull/2366))
-- **Six cases where I accept a difference from FUSE.** The FUSE suite is run
-  with six cases where the crate and FUSE disagree. Five are repeat block
-  instructions (`edb2_1`, `edb3_1`, `edb9_2`, `edba_1`, `edbb_1`), which differ
-  on AF or WZ. The crate's values there follow the published flag rules
-  and match Tom Harte's corpus. The sixth, `76` (HALT),
-  differs on PC. The FUSE test pins both values of each case and accepts
-  nothing else. The evidence and its limits are in
-  [`fuse-z80-validation.md`](https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md).
 - **Bus waveforms are a sample.** The pin waveform tests use selected no-WAIT
   traces. They establish those strobes, not exhaustive equivalence with
   silicon or exact internal register write-back timing.
