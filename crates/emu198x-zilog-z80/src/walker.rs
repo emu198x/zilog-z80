@@ -242,11 +242,10 @@ impl Walker {
                 // after a memory access it is that access's address.
                 //
                 // The distinction is visible to the ULA, which contends
-                // on whatever address it finds, and FUSE scores both
-                // cases from the same rule: `contend_read_no_mreq( IR, 1 )`
-                // for the internal cycles of `INC BC`, which follow `M1`,
-                // against `contend_write_no_mreq( DE, 1 )` for `LDI`'s,
-                // which follow the write to `DE` (`z80_ed.c`).
+                // on whatever address it finds. Tom Harte's cycle lists show
+                // both cases: `IR` for the internal cycles of `INC BC`,
+                // which follow `M1`, and `DE` for `LDI`'s, which follow the
+                // write to `DE`.
             }
             MStep::NmiAck | MStep::IntAck => {
                 *addr = regs.pc;

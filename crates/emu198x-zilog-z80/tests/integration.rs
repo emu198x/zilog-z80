@@ -20,7 +20,7 @@ fn run(z80: &mut Z80, mem: &mut [u8; 65536], max_hc: u32) -> u32 {
         } else if z80.mreq && z80.wr {
             mem[z80.addr as usize] = z80.data;
         } else if z80.iorq && z80.rd && !z80.m1 {
-            z80.data_in = (z80.addr >> 8) as u8; // FUSE convention
+            z80.data_in = (z80.addr >> 8) as u8; // no device: read back the high address byte
         }
 
         hc += 1;
@@ -2120,9 +2120,9 @@ fn interrupt_im0_open_bus_is_rst_38() {
 }
 
 /// Repeating output overwrites BC-derived WZ with the rewound PC + 1.
-/// Source: David Banks' die-derived OTIR probe, Z80Decoder issue #2;
-/// SpecIde Z80Otir.h/Z80Otdr.h case 8 agrees. Observe a completed 21T
-/// iteration, then let the terminating iteration establish its own WZ.
+/// Source: David Banks' die-derived OTIR probe, Z80Decoder issue #2.
+/// Observe a completed 21T iteration, then let the terminating iteration
+/// establish its own WZ.
 #[test]
 fn block_output_wz_at_repeat_and_termination_boundaries() {
     for (opcode, increment) in [(0xb3, true), (0xbb, false)] {
@@ -2171,21 +2171,28 @@ fn block_output_wz_at_repeat_and_termination_boundaries() {
     }
 }
 
-/// These completed-iteration values agree with a pinned die-derived Z80 model.
-/// FUSE's fixture differs on repeat flags/WZ; see <https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md>.
+/// Flags and WZ after an iteration that repeats.
+///
+/// The expected values come from a separate calculation of the published
+/// rules: Sean Young, "The Undocumented Z80 Documented", section 4.3, with
+/// David Banks' die-derived corrections for the repeating forms (Z80Decoder
+/// issue #2). That calculation reproduces all 5,000 of Tom Harte's cases for
+/// these five opcodes.
 #[test]
-fn disputed_repeat_flags_match_die_derived_observations() {
+fn repeating_iterations_set_flags_and_wz_by_the_published_rules() {
     for (op, af, bc, hl, pc, data, expected_af, expected_bc, expected_hl) in [
-        (0xb2, 0x8a34, 0x0a40, 0x37ce, 0, 0, 0x8a00, 0x0940, 0x37cf),
-        (0xba, 0x2567, 0x069f, 0x6b55, 0, 0, 0x2500, 0x059f, 0x6b54),
         (
-            0xb3, 0x34ab, 0x03e0, 0x1d7c, 0, 0x9d, 0x3403, 0x02e0, 0x1d7d,
+            0xb2, 0x5c91, 0x1743, 0x6210, 0x2c00, 0, 0x5c28, 0x1643, 0x6211,
+        ),
+        (0xba, 0x71e6, 0x3508, 0x5ae3, 0, 0, 0x7100, 0x3408, 0x5ae2),
+        (
+            0xb3, 0x5a2c, 0x0593, 0x2e60, 0, 0xc3, 0x5a07, 0x0493, 0x2e61,
         ),
         (
-            0xbb, 0x09c4, 0x043b, 0x1dd0, 0, 0xb6, 0x0903, 0x033b, 0x1dcf,
+            0xbb, 0xc658, 0x0927, 0x4b9e, 0x0810, 0x84, 0xc60b, 0x0827, 0x4b9d,
         ),
         (
-            0xb9, 0xffcd, 0x0008, 0xc749, 0x7a45, 0x6c, 0xffaf, 0x0007, 0xc748,
+            0xb9, 0x3e55, 0x0126, 0x7d42, 0x6a30, 0x91, 0x3eaf, 0x0125, 0x7d41,
         ),
     ] {
         let mut cpu = Z80::new();
@@ -2260,11 +2267,11 @@ fn halted_fetch_and_nmi_return_use_post_halt_address() {
 #[test]
 fn repeat_snapshots_resume_from_every_halfcycle_with_identical_pins() {
     for (op, af, bc, hl, pc, data) in [
-        (0xb2, 0x8a34, 0x0a40, 0x37ce, 0, 0),
-        (0xba, 0x2567, 0x069f, 0x6b55, 0, 0),
-        (0xb3, 0x34ab, 0x03e0, 0x1d7c, 0, 0x9d),
-        (0xbb, 0x09c4, 0x043b, 0x1dd0, 0, 0xb6),
-        (0xb9, 0xffcd, 0x0008, 0xc749, 0x7a45, 0x6c),
+        (0xb2, 0x5c91, 0x1743, 0x6210, 0x2c00, 0),
+        (0xba, 0x71e6, 0x3508, 0x5ae3, 0, 0),
+        (0xb3, 0x5a2c, 0x0593, 0x2e60, 0, 0xc3),
+        (0xbb, 0xc658, 0x0927, 0x4b9e, 0x0810, 0x84),
+        (0xb9, 0x3e55, 0x0126, 0x7d42, 0x6a30, 0x91),
     ] {
         for offset in 0..=42 {
             let mut cpu = Z80::new();

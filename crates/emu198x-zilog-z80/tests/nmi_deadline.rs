@@ -17,26 +17,26 @@ fn tick(cpu: &mut Z80, memory: &mut [u8; 65536]) {
 fn arrival_deadline_retains_short_pulses_and_snapshot_continuation() {
     // bytes, duration, early/late return PC, early/late pushed AF, next duration
     for (program, duration, early_pc, late_pc, early_af, late_af, next_duration) in [
-        (&[0x00][..], 8, 1, 2, 0x34ab, 0x34ab, 8),
-        (&[0x3e, 0][..], 14, 2, 3, 0x00ab, 0x00ab, 8),
-        (&[0x77][..], 14, 1, 2, 0x34ab, 0x34ab, 8),
-        (&[0x09][..], 22, 1, 2, 0x34b0, 0x34b0, 8),
-        (&[0x18, 0][..], 24, 2, 3, 0x34ab, 0x34ab, 8),
-        (&[0xed, 0xb3][..], 42, 0, 0, 0x3403, 0x3404, 42),
-        (&[0x76][..], 8, 1, 1, 0x34ab, 0x34ab, 8),
+        (&[0x00][..], 8, 1, 2, 0x5a2c, 0x5a2c, 8),
+        (&[0x3e, 0][..], 14, 2, 3, 0x002c, 0x002c, 8),
+        (&[0x77][..], 14, 1, 2, 0x5a2c, 0x5a2c, 8),
+        (&[0x09][..], 22, 1, 2, 0x5a34, 0x5a34, 8),
+        (&[0x18, 0][..], 24, 2, 3, 0x5a2c, 0x5a2c, 8),
+        (&[0xed, 0xb3][..], 42, 0, 0, 0x5a07, 0x5a00, 42),
+        (&[0x76][..], 8, 1, 1, 0x5a2c, 0x5a2c, 8),
     ] {
         for arrival in 0..duration + 2 {
             for pulse in [0, 1, 2, 3] {
                 let mut cpu = Z80::new();
-                cpu.regs.af = 0x34ab;
-                cpu.regs.bc = 0x03e0;
-                cpu.regs.hl = 0x1d7c;
-                cpu.regs.de = 0x41b9;
+                cpu.regs.af = 0x5a2c;
+                cpu.regs.bc = 0x0593;
+                cpu.regs.hl = 0x2e60;
+                cpu.regs.de = 0x7146;
                 cpu.regs.sp = 0x9002;
                 cpu.regs.r = 7;
                 let mut memory = [0; 65536];
                 memory[..program.len()].copy_from_slice(program);
-                memory[0x1d7c] = 0x9d;
+                memory[0x2e60] = 0xc3;
                 memory[0x66] = 0xf5;
                 memory[0x67] = 0x76;
                 // Align relative phase zero to the first M1 read strobe.

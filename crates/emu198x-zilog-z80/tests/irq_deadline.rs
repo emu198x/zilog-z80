@@ -16,18 +16,18 @@ fn irq_samples_level_before_boundary_and_preserves_history_across_snapshots() {
     // Program, first eligible boundary, phase count, return PC, pushed AF.
     // A zero first boundary means DI prevents every request in the sweep.
     for (program, boundary, phases, return_pc, af) in [
-        (&[0][..], 8, 10, 1, 0x34ab),
-        (&[0x3e, 0][..], 14, 16, 2, 0x00ab),
-        (&[0x77][..], 14, 16, 1, 0x34ab),
-        (&[0x09][..], 22, 24, 1, 0x34b0),
-        (&[0x18, 0][..], 24, 26, 2, 0x34ab),
-        (&[0x76][..], 8, 10, 1, 0x34ab),
-        (&[0xed, 0xb3][..], 42, 44, 0, 0x3403),
-        (&[0xfb, 0][..], 16, 20, 2, 0x34ab),
-        (&[0xfb, 0x76][..], 16, 20, 2, 0x34ab),
-        (&[0xfb, 0xf3][..], 0, 20, 0, 0x34ab),
-        (&[0xfb, 0xfb, 0][..], 24, 28, 3, 0x34ab),
-        (&[0xf3][..], 0, 10, 0, 0x34ab),
+        (&[0][..], 8, 10, 1, 0x5a2c),
+        (&[0x3e, 0][..], 14, 16, 2, 0x002c),
+        (&[0x77][..], 14, 16, 1, 0x5a2c),
+        (&[0x09][..], 22, 24, 1, 0x5a34),
+        (&[0x18, 0][..], 24, 26, 2, 0x5a2c),
+        (&[0x76][..], 8, 10, 1, 0x5a2c),
+        (&[0xed, 0xb3][..], 42, 44, 0, 0x5a07),
+        (&[0xfb, 0][..], 16, 20, 2, 0x5a2c),
+        (&[0xfb, 0x76][..], 16, 20, 2, 0x5a2c),
+        (&[0xfb, 0xf3][..], 0, 20, 0, 0x5a2c),
+        (&[0xfb, 0xfb, 0][..], 24, 28, 3, 0x5a2c),
+        (&[0xf3][..], 0, 10, 0, 0x5a2c),
     ] {
         let repeat = program == [0xed, 0xb3];
         let halted = program.contains(&0x76);
@@ -45,10 +45,10 @@ fn irq_samples_level_before_boundary_and_preserves_history_across_snapshots() {
                         .then_some((response_boundary + 48, iteration))
                 });
                 let mut cpu = Z80::new();
-                cpu.regs.af = 0x34ab;
-                cpu.regs.bc = 0x03e0;
-                cpu.regs.hl = 0x1d7c;
-                cpu.regs.de = 0x41b9;
+                cpu.regs.af = 0x5a2c;
+                cpu.regs.bc = 0x0593;
+                cpu.regs.hl = 0x2e60;
+                cpu.regs.de = 0x7146;
                 cpu.regs.sp = 0x9002;
                 cpu.regs.r = 10;
                 cpu.regs.im = 1;
@@ -56,7 +56,7 @@ fn irq_samples_level_before_boundary_and_preserves_history_across_snapshots() {
                 cpu.regs.iff2 = true;
                 let mut memory = [0; 65536];
                 memory[..program.len()].copy_from_slice(program);
-                memory[0x1d7c] = 0x9d;
+                memory[0x2e60] = 0xc3;
                 memory[0x38] = 0xf5;
                 memory[0x39] = 0x76;
                 while !(cpu.m1 && cpu.mreq && cpu.rd) {
@@ -105,7 +105,7 @@ fn irq_samples_level_before_boundary_and_preserves_history_across_snapshots() {
                         } else {
                             iteration as u16
                         };
-                    let expected_af = if repeat && iteration == 1 { 0x3404 } else { af };
+                    let expected_af = if repeat && iteration == 1 { 0x5a00 } else { af };
                     assert_eq!(
                         u16::from_le_bytes([memory[0x9000], memory[0x9001]]),
                         expected_pc

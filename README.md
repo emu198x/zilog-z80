@@ -112,13 +112,13 @@ FUSE is an emulator, not a measurement of hardware.
 |---|---|
 | Per-instruction register and memory results | Tom Harte's Z80 single-step corpus, with no accepted differences |
 | Per-T-state bus events and final state | FUSE's Z80 fixture suite, with six pinned disagreements (see Uncertainties) |
-| Repeat block instructions' flags and WZ after an iteration | A pinned die-derived Z80 model; the test says FUSE's fixture differs |
+| Repeat block instructions' flags and WZ after an iteration | A separate calculation of the published rules, which reproduces Tom Harte's 5,000 cases for these opcodes |
 | Instruction behaviour | Frank Cringle's ZEXDOC and ZEXALL exercisers |
-| Bus pin waveforms | Zilog UM0080 memory-cycle prose, with a die-derived comparison and SpecIde's explicit states as corroboration |
+| Bus pin waveforms | Zilog UM0080 memory-cycle prose, with a die-derived comparison as corroboration |
 | WAIT sampling | Zilog UM008011-0816, figures 5 to 7 and 9 |
 | IM 1 interrupt arrival and pulse outcomes | Perfect Z80, commit 9b0d2e5e |
 | NMI arrival and pulse outcomes | Perfect Z80, commit 9b0d2e5e |
-| Call and return events | FUSE's `z80_macros.h` for push and pop behaviour |
+| Call and return events | Zilog UM0080 for push and pop behaviour |
 | Disassembler | Cross-checked against the Isa198x ISA-spec disassembler |
 
 The tests do not compare the crate with a recording from a real Z80. I found
@@ -146,8 +146,8 @@ These are places where I don't know that the crate is right.
 - **Six cases where I accept a difference from FUSE.** The FUSE suite is run
   with six cases where the crate and FUSE disagree. Five are repeat block
   instructions (`edb2_1`, `edb3_1`, `edb9_2`, `edba_1`, `edbb_1`), which differ
-  on AF or WZ. A test says the crate's values there agree with a pinned
-  die-derived Z80 model and FUSE's fixture differs. The sixth, `76` (HALT),
+  on AF or WZ. The crate's values there follow the published flag rules
+  and match Tom Harte's corpus. The sixth, `76` (HALT),
   differs on PC. The FUSE test pins both values of each case and accepts
   nothing else. The evidence and its limits are in
   [`fuse-z80-validation.md`](https://github.com/emu198x/emu198x/blob/main/test-data/fuse-z80-validation.md).

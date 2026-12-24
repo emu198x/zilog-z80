@@ -755,7 +755,7 @@ impl Z80 {
                 // Latch the opcode byte. `/MREQ` and `/RD` stay low: Zilog
                 // UM0080's opcode-fetch diagram releases them on the rising
                 // edge of `T3`, half a T-state after this one, so they span
-                // `T1b`–`T2b`. SpecIde's `ST_OCF_*` states agree.
+                // `T1b`–`T2b`.
                 let opcode = if self.halt { 0x00 } else { self.data_in };
                 if !self.halt {
                     self.regs.pc = self.regs.pc.wrapping_add(1);
@@ -979,8 +979,6 @@ impl Z80 {
                 // `/WR` drops half a T-state after `/MREQ`, once the data
                 // bus is stable — Zilog UM0080 notes that this is what lets
                 // it be used directly as an R/W pulse to most memories.
-                // SpecIde asserts it in `ST_MEMWR_T2L_WAITST`, the same
-                // half-cycle.
                 self.wr = true;
                 // UM0080: WAIT is sampled on the falling edge. Revisit
                 // both halves of TW, holding address/data and strobes.
@@ -1012,9 +1010,9 @@ impl Z80 {
     /// It is a memory read on the bus and a memory read to the ULA: the
     /// Z80 fetches the displacement byte and then discards it, which is
     /// why this step exists separately from `FetchByte` — the byte is not
-    /// latched and `PC` is advanced by the `Execute` that follows. FUSE
-    /// scores it as `contend_read( PC, 3 )` in `opcodes_base.c`, the same
-    /// call it uses for any operand fetch, so the pins are a read's.
+    /// latched and `PC` is advanced by the `Execute` that follows. Tom
+    /// Harte's cycle lists show the displacement's address on the bus, so
+    /// the pins are a read's.
     fn tick_contend(&mut self, phase: MemPhase) {
         match phase {
             MemPhase::T1Rise => {

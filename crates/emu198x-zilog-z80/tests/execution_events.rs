@@ -1,6 +1,6 @@
 //! Optional call observation must preserve every serialized CPU state and bus
 //! operation. Transfer hooks follow the core's existing CALL/RET/RST paths;
-//! FUSE's z80_macros.h CALL/RET/RST is the reference for push/pop semantics.
+//! Zilog UM0080's CALL, RET and RST descriptions give the push and pop order.
 use emu198x_zilog_z80::{ExecutionEvent, ExecutionFlow, ExecutionKind, Z80};
 
 struct Pair {
