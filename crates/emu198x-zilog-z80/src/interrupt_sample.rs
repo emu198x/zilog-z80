@@ -18,6 +18,20 @@ impl InterruptSample {
         sampled
     }
 
+    pub(crate) fn boundary_armed(self) -> bool {
+        self.0 & 1 != 0
+    }
+
+    /// The level a boundary in the coming tick would act on.
+    pub(crate) fn sampled_irq(self) -> bool {
+        self.0 & 4 != 0
+    }
+
+    /// Two or more ticks with IRQ held at `level` and no boundary among them.
+    pub(crate) fn hold_irq(&mut self, level: bool) {
+        self.0 = (self.0 & 1) | (u8::from(level) * 6);
+    }
+
     pub(crate) fn arm_boundary(&mut self) {
         self.0 |= 1;
     }

@@ -673,6 +673,161 @@ impl Z80 {
         }
     }
 
+    /// Advance until the CPU asks for the bus, or for `half_cycles`.
+    ///
+    /// Returns the half-cycles that passed and the request, if one ended
+    /// them. The CPU is then as that many calls to [`Self::tick`], each
+    /// followed by [`Self::bus_request`], would leave it, provided that no
+    /// input changed meanwhile. A host may do this for as long as it knows
+    /// its own inputs to the CPU will hold still, and must serve the request
+    /// before it goes on.
+    ///
+    /// The refresh address and the ends of the strobes pass unseen. A host
+    /// that watches those sets `half_cycles` to stop where they are.
+    pub fn run_to_bus(&mut self, half_cycles: u32) -> (u32, Option<BusOp>) {
+        let mut ran = 0;
+        while ran < half_cycles {
+            let (span, request) = self.run_span(half_cycles - ran);
+            if span != 0 {
+                self.interrupt_sample_pending.hold_irq(self.irq);
+                self.prev_mr = request == Some(BusOp::MemRead);
+                self.prev_mw = request == Some(BusOp::MemWrite);
+                self.prev_iorq = matches!(request, Some(BusOp::IoRead | BusOp::IoWrite));
+                ran += span;
+                if request.is_some() {
+                    return (ran, request);
+                }
+            } else {
+                self.tick();
+                ran += 1;
+                if let Some(request) = self.bus_request() {
+                    return (ran, Some(request));
+                }
+            }
+        }
+        (ran, None)
+    }
+
+    /// Take the rest of a machine cycle whose request has been served, or the
+    /// start of one up to its request, in one go. Returns no half-cycles if
+    /// something has to be stepped: a wait, an interrupt, an observer, or a
+    /// cycle that does not fit in `left`.
+    fn run_span(&mut self, left: u32) -> (u32, Option<BusOp>) {
+        let ageing = matches!(
+            self.nmi_latched,
+            NmiLatch::OneHalfcycle | NmiLatch::TwoHalfcycles
+        );
+        if self.wait || self.nmi != self.nmi_prev || ageing {
+            return (0, None);
+        }
+        match self.phase {
+            Phase::M1(M1Phase::T1Rise) if left >= 2 => {
+                if !self.pass_boundary() {
+                    return (0, None);
+                }
+                self.release_bus_strobes();
+                self.addr = self.regs.pc;
+                self.m1 = true;
+                self.mreq = true;
+                self.rd = true;
+                self.phase = Phase::M1(M1Phase::T2Rise);
+                (2, Some(BusOp::MemRead))
+            }
+            Phase::M1(M1Phase::T2Rise) if left >= 6 => {
+                let opcode = if self.halt { 0x00 } else { self.data_in };
+                if !self.halt {
+                    self.regs.pc = self.regs.pc.wrapping_add(1);
+                }
+                self.data = opcode;
+                self.mreq = false;
+                self.rd = false;
+                self.addr = self.regs.ir();
+                self.rfsh = true;
+                self.m1 = false;
+                self.regs.inc_r();
+                self.decode_fetched_opcode(opcode);
+                (6, None)
+            }
+            Phase::MemRead(MemPhase::T1Rise) if left >= 2 => {
+                self.release_bus_strobes();
+                self.present_step_signals();
+                self.mreq = true;
+                self.rd = true;
+                self.phase = Phase::MemRead(MemPhase::T2Rise);
+                (2, Some(BusOp::MemRead))
+            }
+            Phase::MemRead(MemPhase::T2Rise) if left >= 4 => {
+                self.mreq = false;
+                self.rd = false;
+                self.advance_to_next_step();
+                (4, None)
+            }
+            Phase::MemWrite(MemPhase::T1Rise) if left >= 4 => {
+                self.release_bus_strobes();
+                self.present_step_signals();
+                self.mreq = true;
+                self.wr = true;
+                self.phase = Phase::MemWrite(MemPhase::T3Rise);
+                (4, Some(BusOp::MemWrite))
+            }
+            Phase::MemWrite(MemPhase::T3Rise) if left >= 2 => {
+                self.mreq = false;
+                self.wr = false;
+                self.walker.advance();
+                self.try_advance_walker();
+                (2, None)
+            }
+            Phase::Contend(MemPhase::T1Rise) if left >= 2 => {
+                self.release_bus_strobes();
+                self.present_step_signals();
+                self.mreq = true;
+                self.rd = true;
+                self.phase = Phase::Contend(MemPhase::T2Rise);
+                (2, Some(BusOp::MemRead))
+            }
+            Phase::Contend(MemPhase::T2Rise) if left >= 4 => {
+                self.mreq = false;
+                self.rd = false;
+                self.walker.advance();
+                self.try_advance_walker();
+                (4, None)
+            }
+            Phase::Internal(InternalPhase { remaining }) if remaining >= 2 && left >= 2 => {
+                self.release_bus_strobes();
+                self.present_step_signals();
+                let span = left.min(u32::from(remaining));
+                if span == u32::from(remaining) {
+                    self.walker.advance();
+                    self.try_advance_walker();
+                } else {
+                    self.phase = Phase::Internal(InternalPhase {
+                        remaining: remaining - span as u8,
+                    });
+                }
+                (span, None)
+            }
+            _ => (0, None),
+        }
+    }
+
+    /// Pass an instruction boundary at which no interrupt is taken, and return
+    /// whether that is what this is.
+    fn pass_boundary(&mut self) -> bool {
+        let sample = self.interrupt_sample_pending;
+        if self.execution_observer.is_some() {
+            return false;
+        }
+        if sample.boundary_armed() {
+            let accepts = sample.sampled_irq() && self.regs.iff1 && !self.ei_pending;
+            if accepts || self.nmi_latched == NmiLatch::Ready {
+                return false;
+            }
+            self.ei_pending = false;
+            self.interrupt_sample_pending.take_boundary();
+        }
+        true
+    }
+
     /// Drive the current M-step's address (and write data) onto the bus.
     ///
     /// Called from each cycle's first half-cycle rather than from
