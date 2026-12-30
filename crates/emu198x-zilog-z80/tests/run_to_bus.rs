@@ -1,7 +1,7 @@
 //! `run_to_bus` against `tick` and `bus_request`, on random programs whose
 //! inputs change at random half-cycles.
 
-use emu198x_zilog_z80::{BusOp, Z80};
+use emu198x_zilog_z80::{BusOp, BusRun, Z80};
 
 struct Random(u64);
 
@@ -130,5 +130,90 @@ fn running_to_the_bus_matches_ticking() {
     assert!(
         seen.iter().all(|count| *count > 1_500) && halted > 1_000,
         "too little: {seen:?} requests, {halted} halted"
+    );
+}
+
+/// `run_to_bus_or` must stop on the very half-cycle that puts a watched
+/// address on the bus, and say what the strobes were just before.
+#[test]
+fn running_until_an_address_matches_ticking() {
+    // Requests, and stops at an address with and without `/MREQ` before.
+    let mut seen = [0_u32; 3];
+    let mut last_strobes = [0_u32; 3];
+    for seed in 1..=120_u64 {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut memory: Vec<u8> = (0..0x1_0000).map(|_| random.below(256) as u8).collect();
+        if seed % 2 == 0 {
+            for byte in &mut memory {
+                *byte = match random.below(8) {
+                    0 => [0xCB, 0xDD, 0xFD, 0xED][random.below(4) as usize],
+                    1 => 0xA0 | (*byte & 0x1B),
+                    2 => [0xFB, 0x76, 0x09, 0x18][random.below(4) as usize],
+                    _ => *byte,
+                };
+            }
+        }
+        let mut cpu = Z80::new();
+        cpu.regs.sp = random.below(0x1_0000) as u16;
+        cpu.regs.i = random.below(256) as u8;
+        cpu.regs.im = (seed % 3) as u8;
+        cpu.regs.iff1 = true;
+        let mut quick = Machine {
+            cpu,
+            memory,
+            log: Vec::new(),
+            now: 0,
+        };
+        let mut stepped = quick.clone();
+        for _ in 0..4_000 {
+            let left = 1 + random.below(40) as u32;
+            // A quarter of memory, as the Spectrum has it, that can move.
+            let bank = random.below(4) as u16;
+            let watched = |addr: u16| addr >> 14 == bank;
+            let (irq, nmi, wait) = (
+                random.below(6) == 0,
+                random.below(12) == 0,
+                random.below(16) == 0,
+            );
+            for machine in [&mut quick, &mut stepped] {
+                (machine.cpu.irq, machine.cpu.nmi, machine.cpu.wait) = (irq, nmi, wait);
+            }
+            let run = quick.cpu.run_to_bus_or(left, watched);
+            let mut expected = BusRun::default();
+            while expected.half_cycles < left
+                && !watched(stepped.cpu.addr)
+                && expected.request.is_none()
+            {
+                (expected.mreq_before, expected.iorq_before) = (stepped.cpu.mreq, stepped.cpu.iorq);
+                stepped.cpu.tick();
+                expected.half_cycles += 1;
+                expected.request = stepped.cpu.bus_request();
+            }
+            assert_eq!(run, expected, "seed {seed}: how far it got");
+            if let Some(op) = run.request {
+                quick.serve(op);
+                stepped.serve(op);
+                seen[0] += 1;
+            } else if run.half_cycles != 0 && watched(quick.cpu.addr) {
+                seen[1 + usize::from(run.mreq_before)] += 1;
+            }
+            last_strobes[0] += u32::from(run.mreq_before);
+            last_strobes[1] += u32::from(run.iorq_before);
+            last_strobes[2] += u32::from(run.half_cycles == left);
+            assert_eq!(
+                postcard::to_allocvec(&quick.cpu),
+                postcard::to_allocvec(&stepped.cpu),
+                "seed {seed}: CPU"
+            );
+            // Get off a watched address, as a host would by stepping.
+            let steps = random.below(3) as u32 + u32::from(run.half_cycles == 0);
+            quick.step(steps);
+            stepped.step(steps);
+        }
+        assert!(quick.memory == stepped.memory, "seed {seed}: memory");
+    }
+    assert!(
+        seen.iter().all(|count| *count > 1_000) && last_strobes.iter().all(|count| *count > 200),
+        "too little: {seen:?}, {last_strobes:?}"
     );
 }

@@ -204,6 +204,19 @@ struct ExecutionObserver {
     completed: Option<ExecutionEvent>,
 }
 
+/// How far [`Z80::run_to_bus_or`] got, and what stopped it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BusRun {
+    /// Half-cycles that passed.
+    pub half_cycles: u32,
+    /// The request to serve before going on, if there is one.
+    pub request: Option<BusOp>,
+    /// `/MREQ` as it stood before the last of the half-cycles.
+    pub mreq_before: bool,
+    /// `/IORQ` as it stood before the last of the half-cycles.
+    pub iorq_before: bool,
+}
+
 /// One bus transaction the Z80 is asking the host to perform. Returned
 /// from [`Z80::bus_request`] exactly once per M-cycle's rising edge of
 /// the corresponding strobe(s) — the host inspects this to decide what
@@ -685,45 +698,76 @@ impl Z80 {
     /// The refresh address and the ends of the strobes pass unseen. A host
     /// that watches those sets `half_cycles` to stop where they are.
     pub fn run_to_bus(&mut self, half_cycles: u32) -> (u32, Option<BusOp>) {
-        let mut ran = 0;
-        while ran < half_cycles {
-            let (span, request) = self.run_span(half_cycles - ran);
+        let run = self.run::<false>(half_cycles, |_| false);
+        (run.half_cycles, run.request)
+    }
+
+    /// [`Self::run_to_bus`], stopping also as soon as `stop` accepts the
+    /// address on the bus, whether or not a strobe goes with it.
+    ///
+    /// For a host that holds the CPU's clock or `/WAIT` at some addresses:
+    /// nothing runs past a half-cycle that leaves such an address on the pins,
+    /// so the host can step from there. No half-cycles pass if one is there
+    /// already.
+    pub fn run_to_bus_or(&mut self, half_cycles: u32, stop: impl Fn(u16) -> bool) -> BusRun {
+        self.run::<true>(half_cycles, stop)
+    }
+
+    #[inline]
+    fn run<const WATCH: bool>(&mut self, half_cycles: u32, stop: impl Fn(u16) -> bool) -> BusRun {
+        let mut run = BusRun::default();
+        while run.half_cycles < half_cycles && !(WATCH && stop(self.addr)) {
+            let left = half_cycles - run.half_cycles;
+            let (span, request, mreq) = self.run_span::<WATCH>(left, &stop);
             if span != 0 {
-                self.interrupt_sample_pending.hold_irq(self.irq);
+                if span == 1 {
+                    self.interrupt_sample_pending.advance_irq(self.irq);
+                } else {
+                    self.interrupt_sample_pending.hold_irq(self.irq);
+                }
                 self.prev_mr = request == Some(BusOp::MemRead);
                 self.prev_mw = request == Some(BusOp::MemWrite);
                 self.prev_iorq = matches!(request, Some(BusOp::IoRead | BusOp::IoWrite));
-                ran += span;
-                if request.is_some() {
-                    return (ran, request);
-                }
+                (run.mreq_before, run.iorq_before) = (mreq, false);
+                run.half_cycles += span;
+                run.request = request;
             } else {
+                (run.mreq_before, run.iorq_before) = (self.mreq, self.iorq);
                 self.tick();
-                ran += 1;
-                if let Some(request) = self.bus_request() {
-                    return (ran, Some(request));
-                }
+                run.half_cycles += 1;
+                run.request = self.bus_request();
+            }
+            if run.request.is_some() {
+                break;
             }
         }
-        (ran, None)
+        run
     }
 
     /// Take the rest of a machine cycle whose request has been served, or the
     /// start of one up to its request, in one go. Returns no half-cycles if
     /// something has to be stepped: a wait, an interrupt, an observer, or a
-    /// cycle that does not fit in `left`.
-    fn run_span(&mut self, left: u32) -> (u32, Option<BusOp>) {
+    /// cycle that does not fit in `left`. When watching for addresses, a cycle
+    /// that presents one to stop at goes no further than that half-cycle.
+    ///
+    /// The last value is `/MREQ` as it stood before the final half-cycle.
+    #[inline]
+    fn run_span<const WATCH: bool>(
+        &mut self,
+        left: u32,
+        stop: &impl Fn(u16) -> bool,
+    ) -> (u32, Option<BusOp>, bool) {
         let ageing = matches!(
             self.nmi_latched,
             NmiLatch::OneHalfcycle | NmiLatch::TwoHalfcycles
         );
         if self.wait || self.nmi != self.nmi_prev || ageing {
-            return (0, None);
+            return (0, None, false);
         }
         match self.phase {
-            Phase::M1(M1Phase::T1Rise) if left >= 2 => {
+            Phase::M1(M1Phase::T1Rise) if left >= 2 && !(WATCH && stop(self.regs.pc)) => {
                 if !self.pass_boundary() {
-                    return (0, None);
+                    return (0, None, false);
                 }
                 self.release_bus_strobes();
                 self.addr = self.regs.pc;
@@ -731,9 +775,9 @@ impl Z80 {
                 self.mreq = true;
                 self.rd = true;
                 self.phase = Phase::M1(M1Phase::T2Rise);
-                (2, Some(BusOp::MemRead))
+                (2, Some(BusOp::MemRead), false)
             }
-            Phase::M1(M1Phase::T2Rise) if left >= 6 => {
+            Phase::M1(M1Phase::T2Rise) if left >= 6 && !(WATCH && stop(self.regs.ir())) => {
                 let opcode = if self.halt { 0x00 } else { self.data_in };
                 if !self.halt {
                     self.regs.pc = self.regs.pc.wrapping_add(1);
@@ -746,51 +790,63 @@ impl Z80 {
                 self.m1 = false;
                 self.regs.inc_r();
                 self.decode_fetched_opcode(opcode);
-                (6, None)
+                (6, None, true)
             }
             Phase::MemRead(MemPhase::T1Rise) if left >= 2 => {
                 self.release_bus_strobes();
                 self.present_step_signals();
+                if WATCH && stop(self.addr) {
+                    self.phase = Phase::MemRead(MemPhase::T1Fall);
+                    return (1, None, false);
+                }
                 self.mreq = true;
                 self.rd = true;
                 self.phase = Phase::MemRead(MemPhase::T2Rise);
-                (2, Some(BusOp::MemRead))
+                (2, Some(BusOp::MemRead), false)
             }
             Phase::MemRead(MemPhase::T2Rise) if left >= 4 => {
                 self.mreq = false;
                 self.rd = false;
                 self.advance_to_next_step();
-                (4, None)
+                (4, None, true)
             }
             Phase::MemWrite(MemPhase::T1Rise) if left >= 4 => {
                 self.release_bus_strobes();
                 self.present_step_signals();
+                if WATCH && stop(self.addr) {
+                    self.phase = Phase::MemWrite(MemPhase::T1Fall);
+                    return (1, None, false);
+                }
                 self.mreq = true;
                 self.wr = true;
                 self.phase = Phase::MemWrite(MemPhase::T3Rise);
-                (4, Some(BusOp::MemWrite))
+                (4, Some(BusOp::MemWrite), true)
             }
             Phase::MemWrite(MemPhase::T3Rise) if left >= 2 => {
                 self.mreq = false;
                 self.wr = false;
                 self.walker.advance();
                 self.try_advance_walker();
-                (2, None)
+                (2, None, true)
             }
             Phase::Contend(MemPhase::T1Rise) if left >= 2 => {
                 self.release_bus_strobes();
                 self.present_step_signals();
+                if WATCH && stop(self.addr) {
+                    self.phase = Phase::Contend(MemPhase::T1Fall);
+                    return (1, None, false);
+                }
                 self.mreq = true;
                 self.rd = true;
                 self.phase = Phase::Contend(MemPhase::T2Rise);
-                (2, Some(BusOp::MemRead))
+                (2, Some(BusOp::MemRead), false)
             }
             Phase::Contend(MemPhase::T2Rise) if left >= 4 => {
                 self.mreq = false;
                 self.rd = false;
                 self.walker.advance();
                 self.try_advance_walker();
-                (4, None)
+                (4, None, true)
             }
             Phase::Internal(InternalPhase { remaining }) if remaining >= 2 && left >= 2 => {
                 self.release_bus_strobes();
@@ -804,9 +860,9 @@ impl Z80 {
                         remaining: remaining - span as u8,
                     });
                 }
-                (span, None)
+                (span, None, false)
             }
-            _ => (0, None),
+            _ => (0, None, false),
         }
     }
 
